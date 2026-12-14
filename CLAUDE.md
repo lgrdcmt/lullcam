@@ -13,7 +13,7 @@ Babá eletrônica open source: um aparelho vira **câmera** (fica no quarto do b
 
 ## Stack
 
-- **Flutter** (Dart), um código para Android e iOS
+- **Flutter** (Dart), um código para Android e iOS. O template atual do Flutter traz os widgets Material no pacote `material_ui` (`package:material_ui/material_ui.dart`); use esse import na UI
 - **flutter_webrtc**: vídeo, áudio e data channel P2P (DTLS-SRTP já criptografa a mídia)
 - **bonsoir**: descoberta na rede local via mDNS/Bonjour
 - **qr_flutter** e **mobile_scanner**: pareamento por QR code
@@ -57,7 +57,7 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
 
 ## Escopo da v1
 
-- [ ] Tela inicial: escolher "Câmera" ou "Monitor"
+- [x] Tela inicial: escolher "Câmera" ou "Monitor"
 - [ ] Permissões de câmera, microfone e rede local
 - [ ] Preview local da câmera
 - [ ] Descoberta via mDNS + PIN
@@ -68,7 +68,7 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
 - [ ] Heartbeat e aviso de conexão perdida
 - [ ] Câmera com tela escurecida e sem bloqueio automático
 - [ ] Monitor ouvindo o áudio em segundo plano
-- [ ] Tema escuro como padrão
+- [x] Tema escuro como padrão
 
 **Fora da v1:** acesso pela internet/4G, servidor, contas, gravação, áudio do monitor para a câmera (talkback), vários monitores ao mesmo tempo.
 
@@ -144,7 +144,7 @@ Para testar a conexão, rode o app nos dois aparelhos ao mesmo tempo, em termina
 - **v2:** servidor opcional em Docker e app para o **Umbrel** (também roda em CasaOS, Start9 ou Raspberry Pi). Sinalização + repasse de mídia (MediaMTX, go2rtc ou LiveKit), vários monitores ao mesmo tempo, visualizador web e acesso remoto via Tailscale. Se o servidor não responder, o app cai de volta para P2P local.
 - **v3:** gravação de eventos de som, histórico de sono e integração com Home Assistant
 
-## Decisões pendentes
+## Decisões tomadas
 
-- Licença: GPLv3 ou MIT/Apache-2.0
-- Identificador do app (bundle id / applicationId), ex.: `io.github.<usuario>.lullcam`
+- Licença: **GPLv3**
+- Identificador do app (bundle id / applicationId): `io.github.lgrdcmt.lullcam`
