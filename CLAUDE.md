@@ -1,0 +1,150 @@
+# LullCam
+
+> Nome: *lullaby* (canção de ninar) + *cam*.
+
+Babá eletrônica open source: um aparelho vira **câmera** (fica no quarto do bebê) e outro vira **monitor** (fica com os pais). Vídeo e áudio ao vivo, alerta quando o bebê faz barulho. Simples, privado, sem nuvem.
+
+## Princípios
+
+- **Simplicidade acima de tudo.** Se uma funcionalidade não ajuda um pai cansado às 3h da manhã, não entra na v1.
+- **Privacidade.** Nenhum dado sai da rede local na v1. Sem contas, sem analytics, sem servidores de terceiros.
+- **Confiabilidade.** Perder a conexão sem avisar é o pior bug possível. O monitor sempre deve deixar claro se está conectado ou não.
+- **Android e iOS são cidadãos de primeira classe**, incluindo conexão entre plataformas diferentes (Android ↔ iOS).
+
+## Stack
+
+- **Flutter** (Dart), um código para Android e iOS
+- **flutter_webrtc**: vídeo, áudio e data channel P2P (DTLS-SRTP já criptografa a mídia)
+- **bonsoir**: descoberta na rede local via mDNS/Bonjour
+- **qr_flutter** e **mobile_scanner**: pareamento por QR code
+- **wakelock_plus**: impedir o bloqueio de tela no aparelho câmera
+
+Antes de adicionar qualquer outra dependência, justifique a escolha.
+
+## Arquitetura (v1: só rede local)
+
+```
+[Câmera]                                   [Monitor]
+ - captura câmera + microfone               - descobre câmeras via mDNS
+ - servidor de sinalização local            - conecta na sinalização com o PIN
+   (WebSocket em dart:io)                   - recebe vídeo + áudio
+ - anuncia _lullcam._tcp via mDNS           - toca alerta ao receber evento de som
+ - mede nível de áudio e envia
+   eventos pelo data channel
+            \_______ WebRTC P2P (mesmo Wi-Fi) _______/
+```
+
+### Pareamento
+
+1. A câmera inicia um servidor WebSocket numa porta livre e anuncia o serviço `_lullcam._tcp` via mDNS, com o nome do aparelho (ex.: "Quarto do bebê").
+2. A câmera exibe um **PIN de 6 dígitos** e um **QR code** com `lullcam://<ip>:<porta>?pin=<pin>`.
+3. O monitor encontra a câmera de duas formas:
+   - **Padrão:** lista de câmeras encontradas via mDNS e, em seguida, digitação do PIN
+   - **Alternativa:** leitura do QR code (útil quando o roteador bloqueia mDNS ou isola clientes)
+4. Com o PIN validado, os dois trocam offer, answer e ICE candidates pelo WebSocket, e a mídia passa a trafegar direto via WebRTC.
+5. Sem STUN e sem TURN na v1: só candidatos de host na rede local.
+
+### Detecção de som
+
+- A câmera mede o nível de áudio do microfone local (por exemplo, `audioLevel` do `getStats` do WebRTC ou o RMS do PCM).
+- Quando o nível passa do limiar ajustável por mais de N ms, a câmera envia `{"type":"sound","level":x}` pelo data channel.
+- O monitor vibra ou toca um alerta, mesmo com o vídeo desligado.
+- O limiar e o tempo mínimo são configuráveis no monitor e enviados para a câmera.
+
+### Heartbeat
+
+- Ping/pong pelo data channel a cada 2 s. Sem resposta por 6 s, o monitor mostra **"Conexão perdida"** em destaque, toca um alerta e tenta reconectar automaticamente.
+
+## Escopo da v1
+
+- [ ] Tela inicial: escolher "Câmera" ou "Monitor"
+- [ ] Permissões de câmera, microfone e rede local
+- [ ] Preview local da câmera
+- [ ] Descoberta via mDNS + PIN
+- [ ] Pareamento por QR code
+- [ ] Stream de vídeo + áudio via WebRTC
+- [ ] Botão para desligar o vídeo e manter só o áudio (economiza bateria)
+- [ ] Detecção de som com alerta no monitor
+- [ ] Heartbeat e aviso de conexão perdida
+- [ ] Câmera com tela escurecida e sem bloqueio automático
+- [ ] Monitor ouvindo o áudio em segundo plano
+- [ ] Tema escuro como padrão
+
+**Fora da v1:** acesso pela internet/4G, servidor, contas, gravação, áudio do monitor para a câmera (talkback), vários monitores ao mesmo tempo.
+
+## Notas de plataforma
+
+### iOS
+
+- `Info.plist` precisa de:
+  - `NSCameraUsageDescription`
+  - `NSMicrophoneUsageDescription`
+  - `NSLocalNetworkUsageDescription`
+  - `NSBonjourServices` contendo `_lullcam._tcp`. **Sem isso a descoberta mDNS falha em silêncio.**
+  - `UIBackgroundModes` com `audio` (para o monitor continuar tocando o áudio com a tela bloqueada)
+- O iOS **não permite usar a câmera em segundo plano**. O aparelho câmera fica com o app aberto, a tela escurecida e o bloqueio automático desativado (`wakelock_plus`).
+- A sessão de áudio do monitor deve usar a categoria `playback` para continuar tocando em segundo plano e com o modo silencioso ativado.
+- Durante o desenvolvimento a assinatura usa Apple ID gratuito, então o app expira a cada 7 dias e precisa ser reinstalado.
+
+### Android
+
+- Permissões: `CAMERA`, `RECORD_AUDIO`, `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (mDNS), `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
+- A câmera roda como *foreground service* do tipo `camera|microphone`, com notificação persistente.
+- O monitor roda como *foreground service* do tipo `mediaPlayback` para manter o áudio em segundo plano.
+- Alguns fabricantes matam apps em segundo plano de forma agressiva. Documentar como desativar a otimização de bateria para o LullCam.
+
+### Mídia
+
+- Padrão: 640x480 (ou 480p) a 15 fps. Isso basta para um bebê dormindo e evita aquecimento.
+- O áudio tem prioridade sobre o vídeo. Se a rede piorar, reduza o vídeo antes do áudio.
+
+## Aparelhos de teste
+
+- **iPad**: câmera
+- **iPhone**: monitor
+- **Tablet Android**: entra depois, para testar Android ↔ iOS
+- O emulador Android pode usar a webcam do Mac como câmera. O simulador do iOS não tem câmera e só serve como monitor.
+
+## Comandos
+
+```bash
+flutter devices                 # lista os aparelhos conectados
+flutter run -d <device-id>      # roda em um aparelho específico
+flutter analyze                 # análise estática (deve passar sem avisos)
+flutter test                    # testes
+dart format .                   # formatação
+```
+
+Para testar a conexão, rode o app nos dois aparelhos ao mesmo tempo, em terminais separados.
+
+## Convenções
+
+- Código, identificadores e commits em **inglês**. Documentação voltada ao usuário em **português e inglês**.
+- Commits no formato Conventional Commits (`feat:`, `fix:`, `docs:`...).
+- Estrutura sugerida:
+  ```
+  lib/
+    main.dart
+    app/            # tema, rotas
+    features/
+      camera/       # modo câmera
+      monitor/      # modo monitor
+      pairing/      # mDNS, PIN, QR
+    core/
+      signaling/    # servidor e cliente WebSocket
+      webrtc/       # criação de peer connection, tracks, data channel
+      audio/        # detecção de som
+  ```
+- Lógica de sinalização e de detecção de som separada da UI, para poder ser testada sem aparelho.
+- `flutter analyze` sem avisos antes de cada commit.
+
+## Roadmap
+
+- **v1:** P2P na rede local, Android + iOS, sem servidor
+- **v2:** servidor opcional em Docker e app para o **Umbrel** (também roda em CasaOS, Start9 ou Raspberry Pi). Sinalização + repasse de mídia (MediaMTX, go2rtc ou LiveKit), vários monitores ao mesmo tempo, visualizador web e acesso remoto via Tailscale. Se o servidor não responder, o app cai de volta para P2P local.
+- **v3:** gravação de eventos de som, histórico de sono e integração com Home Assistant
+
+## Decisões pendentes
+
+- Licença: GPLv3 ou MIT/Apache-2.0
+- Identificador do app (bundle id / applicationId), ex.: `io.github.<usuario>.lullcam`
