@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import '../audio/sound_detector.dart';
+import '../audio/sound_sampler.dart';
 import '../signaling/signaling_message.dart';
 import '../signaling/signaling_server.dart';
+import 'channel_message.dart';
 import 'negotiation.dart';
 import 'rtc_peer.dart';
 
@@ -35,8 +38,16 @@ final class CameraStreaming extends CameraSessionState {
 /// sends the offer (it owns the tracks and the data channel), and candidates
 /// flow both ways. When the monitor leaves or is replaced, the peer is closed
 /// and the camera goes back to waiting.
+///
+/// Once the data channel opens, it answers the monitor's heartbeat pings and
+/// listens to the microphone, sending a sound event when the baby makes
+/// noise (with the settings the monitor sent).
 class CameraSession {
-  CameraSession({required this.server, required this.createPeer}) {
+  CameraSession({
+    required this.server,
+    required this.createPeer,
+    this.soundSampleInterval = SoundSampler.defaultInterval,
+  }) {
     _events = server.events.listen(_onEvent);
   }
 
@@ -44,6 +55,15 @@ class CameraSession {
 
   /// Creates a peer with the camera's tracks and data channel already added.
   final Future<RtcPeer> Function() createPeer;
+
+  /// How often the microphone level is read.
+  final Duration soundSampleInterval;
+
+  /// Shared by all monitors, so settings survive a reconnection.
+  final _detector = SoundDetector();
+  SoundSampler? _sampler;
+  StreamSubscription<String>? _channelMessages;
+  StreamSubscription<void>? _channelOpened;
 
   late final StreamSubscription<SignalingServerEvent> _events;
   final _states = StreamController<CameraSessionState>.broadcast();
@@ -94,6 +114,19 @@ class CameraSession {
 
     final negotiation = Negotiation(peer, _send);
     _negotiation = negotiation;
+    final sampler = SoundSampler(
+      readStats: peer.microphoneStats,
+      detector: _detector,
+      onEvent: (event) => peer.sendOnChannel(SoundMessage(event).encode()),
+      interval: soundSampleInterval,
+    );
+    _sampler = sampler;
+    _channelOpened = peer.channelOpened.listen((_) {
+      if (generation == _generation) sampler.start();
+    });
+    _channelMessages = peer.channelMessages.listen((text) {
+      if (generation == _generation) _onChannelMessage(peer, text);
+    });
     _peerStates = peer.states.listen((s) {
       if (generation != _generation) return;
       switch (s) {
@@ -133,6 +166,17 @@ class CameraSession {
     }
   }
 
+  void _onChannelMessage(RtcPeer peer, String text) {
+    switch (ChannelMessage.decode(text)) {
+      case PingMessage(:final seq):
+        peer.sendOnChannel(PongMessage(seq).encode());
+      case SoundConfigMessage(:final config):
+        _detector.config = config;
+      case PongMessage() || SoundMessage() || null:
+        break;
+    }
+  }
+
   void _send(SignalingMessage message) {
     try {
       server.send(message);
@@ -144,6 +188,12 @@ class CameraSession {
   Future<void> _closePeer() async {
     final negotiation = _negotiation;
     _negotiation = null;
+    _sampler?.stop();
+    _sampler = null;
+    await _channelOpened?.cancel();
+    _channelOpened = null;
+    await _channelMessages?.cancel();
+    _channelMessages = null;
     await _peerStates?.cancel();
     _peerStates = null;
     await negotiation?.close();

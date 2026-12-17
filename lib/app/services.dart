@@ -1,4 +1,5 @@
 import '../core/pairing/key_value_store.dart';
+import '../features/monitor/alert_player.dart';
 import '../features/pairing/camera_discovery.dart';
 
 /// Platform services the screens use, swappable in tests.
@@ -7,6 +8,7 @@ class AppServices {
     required this.store,
     required this.createDiscovery,
     required this.createAdvertiser,
+    required this.createAlertPlayer,
   });
 
   /// The real services: Keychain/Keystore and Bonjour/NSD.
@@ -14,10 +16,14 @@ class AppServices {
     store: SecureKeyValueStore(),
     createDiscovery: BonsoirCameraDiscovery.new,
     createAdvertiser: BonsoirCameraAdvertiser.new,
+    createAlertPlayer: JustAudioAlertPlayer.new,
   );
 
   /// Where pairings are saved.
   final KeyValueStore store;
   final CameraDiscovery Function() createDiscovery;
   final CameraAdvertiser Function() createAdvertiser;
+
+  /// Sound and vibration for the monitor's alerts.
+  final AlertPlayer Function() createAlertPlayer;
 }

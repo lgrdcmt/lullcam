@@ -5,6 +5,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/services.dart';
+import '../../core/audio/sound_detection_config.dart';
+import '../../core/audio/sound_event.dart';
 import '../../core/pairing/monitor_pairings.dart';
 import '../../core/pairing/pairing_link.dart';
 import '../../core/signaling/signaling.dart';
@@ -14,14 +16,20 @@ import '../pairing/camera_discovery.dart';
 import '../pairing/forget_dialog.dart';
 import '../pairing/pairing_dialogs.dart';
 import '../pairing/qr_scan_screen.dart';
+import 'alert_player.dart';
 import 'monitor_messages.dart';
 import 'reconnect_policy.dart';
+import 'sound_settings.dart';
+import 'sound_settings_sheet.dart';
 
 /// Monitor mode: lists the paired cameras and the ones found on the network,
 /// pairs once (QR code, PIN or typed address), then watches and listens.
 ///
 /// A paired camera reconnects with its saved secret, at the address mDNS
 /// finds or the last one that worked, without the PIN.
+///
+/// Alerts with sound and vibration when the camera hears the baby, and when
+/// the connection is lost (repeating until it is back or silenced).
 class MonitorScreen extends StatefulWidget {
   const MonitorScreen({super.key, required this.services});
 
@@ -63,10 +71,27 @@ class _MonitorScreenState extends State<MonitorScreen> {
   /// Why automatic reconnection stopped, e.g. the camera forgot this monitor.
   String? _retryStopped;
 
+  // Alerts.
+  late final AlertPlayer _alerts = widget.services.createAlertPlayer();
+  late final _soundSettings = SoundSettingsStore(widget.services.store);
+  SoundDetectionConfig _soundConfig = SoundDetectionConfig();
+  StreamSubscription<SoundEvent>? _sounds;
+
+  /// When the camera last heard the baby, shown until dismissed.
+  DateTime? _lastSoundAt;
+
+  /// Repeats the "connection lost" alarm while the connection is down.
+  Timer? _lostAlarm;
+  bool _lostAlarmSilenced = false;
+
+  /// How often the "connection lost" alarm repeats.
+  static const _lostAlarmRepeat = Duration(seconds: 30);
+
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(_loadSoundSettings());
     _foundSub = _discovery.cameras.listen(_onFound);
     unawaited(_discovery.start());
   }
@@ -84,6 +109,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
         });
       }
     }
+  }
+
+  Future<void> _loadSoundSettings() async {
+    final config = await _soundSettings.load();
+    if (!mounted) return;
+    _soundConfig = config;
+    _session?.soundConfig = config;
   }
 
   void _onFound(List<DiscoveredCamera> cameras) {
@@ -193,9 +225,14 @@ class _MonitorScreenState extends State<MonitorScreen> {
       _streams = peer.remoteStreams.listen((stream) {
         if (mounted) setState(() => _renderer.srcObject = stream);
       });
-      final session = MonitorSession.start(client: client, peer: peer);
+      final session = MonitorSession.start(
+        client: client,
+        peer: peer,
+        soundConfig: _soundConfig,
+      );
       _session = session;
       _states = session.states.listen(_onSessionState);
+      _sounds = session.sounds.listen(_onSound);
       setState(() {
         _state = session.state;
         _connecting = false;
@@ -236,6 +273,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   void _onSessionState(MonitorSessionState state) {
     if (!mounted) return;
+    if (state is MonitorConnected) _stopLostAlarm();
+    if (state is MonitorDisconnected && state.isLost) _startLostAlarm();
     setState(() => _state = state);
     switch (state) {
       case MonitorConnected():
@@ -247,6 +286,45 @@ class _MonitorScreenState extends State<MonitorScreen> {
         break;
     }
   }
+
+  void _onSound(SoundEvent event) {
+    if (!mounted) return;
+    setState(() => _lastSoundAt = DateTime.now());
+    unawaited(_alerts.soundAlert());
+  }
+
+  /// Rings now and every [_lostAlarmRepeat] until connected again, the
+  /// parent silences it or leaves. Several losses in a row ring only once.
+  void _startLostAlarm() {
+    if (_lostAlarm != null || _lostAlarmSilenced) return;
+    unawaited(_alerts.connectionLost());
+    _lostAlarm = Timer.periodic(
+      _lostAlarmRepeat,
+      (_) => unawaited(_alerts.connectionLost()),
+    );
+  }
+
+  void _silenceLostAlarm() {
+    _lostAlarm?.cancel();
+    _lostAlarm = null;
+    if (mounted) setState(() => _lostAlarmSilenced = true);
+  }
+
+  void _stopLostAlarm() {
+    _lostAlarm?.cancel();
+    _lostAlarm = null;
+    _lostAlarmSilenced = false;
+  }
+
+  Future<void> _openSoundSettings() => showSoundSettingsSheet(
+    context,
+    initial: _soundConfig,
+    onChanged: (config) {
+      _soundConfig = config;
+      _session?.soundConfig = config;
+      unawaited(_soundSettings.save(config));
+    },
+  );
 
   void _scheduleRetry() {
     final target = _target;
@@ -282,6 +360,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   void _showError(String message) {
+    _stopLostAlarm();
     if (!mounted) return;
     setState(() {
       _connecting = false;
@@ -306,6 +385,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _states = null;
     await _streams?.cancel();
     _streams = null;
+    await _sounds?.cancel();
+    _sounds = null;
     final session = _session;
     _session = null;
     if (_rendererReady) _renderer.srcObject = null;
@@ -314,6 +395,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   Future<void> _disconnect() async {
     _cancelRetry();
+    _stopLostAlarm();
+    _lastSoundAt = null;
     _backoff.reset();
     _retryStopped = null;
     _target = null;
@@ -365,6 +448,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     required int port,
   }) async {
     _cancelRetry();
+    _stopLostAlarm();
     _backoff.reset();
     if (!mounted) return;
     setState(() {
@@ -402,6 +486,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
   @override
   void dispose() {
     _cancelRetry();
+    _stopLostAlarm();
+    unawaited(_alerts.dispose());
     unawaited(_foundSub?.cancel());
     unawaited(_discovery.stop());
     unawaited(
@@ -419,6 +505,20 @@ class _MonitorScreenState extends State<MonitorScreen> {
       appBar: AppBar(
         title: Text(state == null ? 'Monitor' : (_target?.name ?? 'Monitor')),
         actions: [
+          if (_lostAlarm != null)
+            IconButton(
+              key: const Key('monitor-silence-alarm'),
+              tooltip: 'Silenciar alarme',
+              icon: const Icon(Icons.notifications_off_outlined),
+              onPressed: _silenceLostAlarm,
+            ),
+          if (state != null)
+            IconButton(
+              key: const Key('monitor-sound-settings'),
+              tooltip: 'Alerta de barulho',
+              icon: const Icon(Icons.tune),
+              onPressed: _openSoundSettings,
+            ),
           if (state is MonitorConnecting || state is MonitorConnected)
             IconButton(
               tooltip: 'Desconectar',
@@ -579,10 +679,21 @@ class _MonitorScreenState extends State<MonitorScreen> {
         ),
         if (state is MonitorConnecting)
           const Center(child: CircularProgressIndicator()),
+        if (_lastSoundAt case final at? when state is MonitorConnected)
+          Positioned(
+            left: 16,
+            right: 16,
+            top: 16,
+            child: _SoundBanner(
+              at: at,
+              onDismiss: () => setState(() => _lastSoundAt = null),
+            ),
+          ),
         if (state is MonitorDisconnected)
           _DisconnectedBanner(
             state: state,
             detail: _retryDetail(),
+            onSilence: _lostAlarm == null ? null : _silenceLostAlarm,
             onReconnect: _connecting || _target == null
                 ? null
                 : () => _connectTo(_target!, retry: true),
@@ -625,16 +736,53 @@ class _SectionTitle extends StatelessWidget {
   );
 }
 
+class _SoundBanner extends StatelessWidget {
+  const _SoundBanner({required this.at, required this.onDismiss});
+
+  final DateTime at;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final time = TimeOfDay.fromDateTime(at).format(context);
+    return Card(
+      key: const Key('monitor-sound-banner'),
+      color: colors.tertiaryContainer,
+      child: ListTile(
+        leading: Icon(Icons.graphic_eq, color: colors.onTertiaryContainer),
+        title: Text(
+          'Barulho no quarto',
+          style: TextStyle(color: colors.onTertiaryContainer),
+        ),
+        subtitle: Text(
+          'Às $time',
+          style: TextStyle(color: colors.onTertiaryContainer),
+        ),
+        trailing: IconButton(
+          tooltip: 'Dispensar',
+          icon: Icon(Icons.close, color: colors.onTertiaryContainer),
+          onPressed: onDismiss,
+        ),
+      ),
+    );
+  }
+}
+
 class _DisconnectedBanner extends StatelessWidget {
   const _DisconnectedBanner({
     required this.state,
     required this.detail,
+    required this.onSilence,
     required this.onReconnect,
     required this.onBack,
   });
 
   final MonitorDisconnected state;
   final String? detail;
+
+  /// Null when the alarm is not ringing.
+  final VoidCallback? onSilence;
   final VoidCallback? onReconnect;
   final VoidCallback onBack;
 
@@ -679,6 +827,13 @@ class _DisconnectedBanner extends StatelessWidget {
                 onPressed: onReconnect,
                 child: Text(state.isLost ? 'Reconectar agora' : 'Reconectar'),
               ),
+              if (onSilence != null)
+                OutlinedButton.icon(
+                  key: const Key('monitor-silence-alarm-banner'),
+                  onPressed: onSilence,
+                  icon: const Icon(Icons.notifications_off_outlined),
+                  label: const Text('Silenciar alarme'),
+                ),
               TextButton(onPressed: onBack, child: const Text('Voltar')),
             ],
           ),

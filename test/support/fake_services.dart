@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:lullcam/app/services.dart';
 import 'package:lullcam/core/pairing/key_value_store.dart';
+import 'package:lullcam/features/monitor/alert_player.dart';
 import 'package:lullcam/features/pairing/camera_discovery.dart';
 
 class FakeDiscovery implements CameraDiscovery {
@@ -49,15 +50,30 @@ class FakeAdvertiser implements CameraAdvertiser {
   Future<void> stop() async => announced = null;
 }
 
+class FakeAlertPlayer implements AlertPlayer {
+  final played = <String>[];
+
+  @override
+  Future<void> soundAlert() async => played.add('sound');
+
+  @override
+  Future<void> connectionLost() async => played.add('lost');
+
+  @override
+  Future<void> dispose() async {}
+}
+
 /// Services backed by memory, with handles for the test.
 class FakeServices {
   final store = MemoryKeyValueStore();
   final discovery = FakeDiscovery();
   final advertiser = FakeAdvertiser();
+  final alerts = FakeAlertPlayer();
 
   AppServices get services => AppServices(
     store: store,
     createDiscovery: () => discovery,
     createAdvertiser: () => advertiser,
+    createAlertPlayer: () => alerts,
   );
 }

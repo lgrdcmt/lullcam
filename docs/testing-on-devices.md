@@ -52,9 +52,20 @@ Repita com o iPhone, em outro terminal, para os dois rodarem ao mesmo tempo.
 - O iPhone conecta? Quanto tempo leva até aparecer o vídeo?
 - O áudio chega? Com que atraso?
 - Fechando a câmera no iPad, o iPhone mostra "A câmera encerrou a transmissão"?
-- Desligando o Wi-Fi do iPad, o iPhone mostra **"Conexão perdida"**? (Pode levar alguns
-  segundos; o heartbeat próprio vem depois.) Ele tenta reconectar sozinho em 5 s, 10 s e
-  depois a cada 30 s. Religando o Wi-Fi do iPad, o vídeo deve voltar sem tocar em nada.
+- Desligando o Wi-Fi do iPad (ou ativando o modo avião), o iPhone mostra **"Conexão
+  perdida"** em até ~6 s, vibra e toca três bipes. O alarme repete a cada 30 s até a
+  conexão voltar ou você tocar em **Silenciar alarme**. Ele tenta reconectar sozinho em
+  5 s, 10 s e depois a cada 30 s. Religando o Wi-Fi do iPad, o vídeo deve voltar sem tocar
+  em nada, e o alarme para.
+- Faça barulho perto do iPad (fale alto ou bata palmas por 1 a 2 s): o iPhone vibra, toca
+  um "plim-plom" e mostra **Barulho no quarto** com a hora. Depois de um alerta, o próximo
+  só vem 5 s depois, mesmo com barulho contínuo.
+- No iPhone, o botão de ajustes (ícone de controles) abre **Alerta de barulho**:
+  *Sensibilidade* de 1 a 10 e quanto tempo de barulho antes de avisar. Teste com a
+  sensibilidade no máximo (resmungos já avisam) e no mínimo (só barulho forte). O ajuste
+  fica salvo no iPhone e vale também depois de reconectar.
+- O Simulador vibra? Não: a vibração só aparece no iPhone de verdade. O som toca no
+  Simulador.
 - Se a câmera for reaberta (PIN novo), o monitor reconecta sozinho, sem pedir o PIN.
 - Se a câmera esquecer o monitor, o monitor para de tentar e pede para parear de novo.
 - A tela do iPad fica acesa enquanto está no modo câmera?
@@ -67,4 +78,6 @@ Repita com o iPhone, em outro terminal, para os dois rodarem ao mesmo tempo.
 | A câmera não aparece na lista | O roteador pode bloquear mDNS. Use o QR code ou o endereço; depois de pareado, o monitor tenta o último endereço que funcionou. |
 | Conecta mas o vídeo não aparece | Anote se o iPad chega a mostrar "Transmitindo". Copie os logs dos dois terminais. |
 | "Não foi possível abrir a câmera" | *Ajustes > LullCam*: libere câmera e microfone. |
+| Alerta de barulho não dispara | Aumente a *Sensibilidade*. Se nem no 10 funcionar, anote e copie os logs do iPad. |
+| O alarme não toca com o iPhone no silencioso | Esperado por enquanto: o áudio em segundo plano e no modo silencioso é o próximo item. A vibração funciona. |
 | iPhone não pede acesso à rede local | *Ajustes > Privacidade > Rede Local*: libere o LullCam. |
