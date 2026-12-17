@@ -204,15 +204,24 @@ class _MonitorScreenState extends State<MonitorScreen> {
       final forgotten =
           e.code == SignalingErrorCode.notPaired && expectedCameraId != null;
       if (forgotten) {
-        // The camera forgot this monitor: the saved secret is useless.
+        // The camera forgot this monitor: the saved secret is useless. Go
+        // straight to the PIN, since pairing again is the only way back.
         await pairings.forget(expectedCameraId);
+        unawaited(
+          _pairAgain(
+            cameraId: expectedCameraId,
+            name: label,
+            host: host,
+            port: port,
+          ),
+        );
+        return;
       }
       if (!retry) {
         _showError(pairingErrorText(e));
       } else if (shouldRetryAfter(e.code)) {
         _scheduleRetry();
       } else {
-        if (forgotten) _target = null;
         _stopRetrying(pairingErrorText(e));
       }
     } on Object catch (e) {
@@ -344,6 +353,38 @@ class _MonitorScreenState extends State<MonitorScreen> {
       pin: pin,
       cameraId: camera.id,
       label: camera.name,
+    );
+  }
+
+  /// After the camera forgot this monitor: back to the list, explain why,
+  /// and ask for the PIN right away.
+  Future<void> _pairAgain({
+    required String cameraId,
+    required String name,
+    required String host,
+    required int port,
+  }) async {
+    _cancelRetry();
+    _backoff.reset();
+    if (!mounted) return;
+    setState(() {
+      _connecting = false;
+      _state = null;
+      _target = null;
+      _retryStopped = null;
+      _error =
+          'A câmera $name esqueceu este monitor. Digite o PIN que aparece '
+          'nela para parear de novo.';
+    });
+    final pin = await askPin(context, cameraName: name);
+    if (pin == null || !mounted) return;
+    final found = _foundById(cameraId);
+    await _pairWith(
+      host: found?.host ?? host,
+      port: found?.port ?? port,
+      pin: pin,
+      cameraId: cameraId,
+      label: name,
     );
   }
 

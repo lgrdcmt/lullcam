@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lullcam/app/app.dart';
 import 'package:lullcam/core/pairing/credentials.dart';
 import 'package:lullcam/core/pairing/monitor_pairings.dart';
+import 'package:lullcam/core/signaling/signaling.dart';
 import 'package:lullcam/features/pairing/camera_discovery.dart';
 
 import 'support/fake_services.dart';
@@ -20,6 +23,32 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+  }
+
+  /// Stands in for the flutter_webrtc platform side.
+  void mockWebRtc(
+    WidgetTester tester,
+    Future<Object?> Function(MethodCall call) handler,
+  ) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const method = MethodChannel('FlutterWebRTC.Method');
+    const events = [
+      EventChannel('FlutterWebRTC.Event'),
+      EventChannel('FlutterWebRTC/Texture1'),
+    ];
+    messenger.setMockMethodCallHandler(method, handler);
+    for (final channel in events) {
+      messenger.setMockStreamHandler(
+        channel,
+        MockStreamHandler.inline(onListen: (_, _) {}),
+      );
+    }
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(method, null);
+      for (final channel in events) {
+        messenger.setMockStreamHandler(channel, null);
+      }
+    });
   }
 
   Future<void> openMonitor(WidgetTester tester) async {
@@ -50,25 +79,10 @@ void main() {
     tester,
   ) async {
     // Simulate the parent denying camera access.
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('FlutterWebRTC.Method'),
+    mockWebRtc(
+      tester,
       (call) async => throw PlatformException(code: 'NotAllowedError'),
     );
-    messenger.setMockStreamHandler(
-      const EventChannel('FlutterWebRTC.Event'),
-      MockStreamHandler.inline(onListen: (_, _) {}),
-    );
-    addTearDown(() {
-      messenger.setMockMethodCallHandler(
-        const MethodChannel('FlutterWebRTC.Method'),
-        null,
-      );
-      messenger.setMockStreamHandler(
-        const EventChannel('FlutterWebRTC.Event'),
-        null,
-      );
-    });
     await tester.pumpWidget(app());
 
     await tester.tap(find.byKey(const Key('mode-camera')));
@@ -166,6 +180,62 @@ void main() {
       () => MonitorPairings.load(fakes.store),
     );
     expect(saved!.cameras, isEmpty);
+  });
+
+  testWidgets('a camera that forgot this monitor asks for the PIN at once', (
+    tester,
+  ) async {
+    mockWebRtc(
+      tester,
+      (call) async =>
+          call.method == 'createVideoRenderer' ? {'textureId': 1} : null,
+    );
+    // flutter_test fakes every HTTP client; this test needs a real socket.
+    final httpOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = httpOverrides);
+    // A real camera that knows no monitor, so the saved secret is refused.
+    final server = SignalingServer(
+      pin: '123456',
+      cameraName: 'Quarto do bebê',
+      cameraId: 'cam-1',
+    );
+    await tester.runAsync(
+      () => server.start(address: InternetAddress.loopbackIPv4),
+    );
+    addTearDown(() => tester.runAsync(server.dispose));
+
+    final pairings = await MonitorPairings.load(fakes.store);
+    await pairings.save(
+      PairedCamera(
+        id: 'cam-1',
+        name: 'Quarto do bebê',
+        secret: generateSecret(),
+        host: '127.0.0.1',
+        port: server.port,
+        pairedAt: DateTime(2026),
+      ),
+    );
+    await openMonitor(tester);
+
+    await tester.tap(find.byKey(const Key('paired-cam-1')));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.byKey(const Key('pair-pin')).evaluate().isNotEmpty) break;
+    }
+
+    expect(find.byKey(const Key('pair-pin')), findsOneWidget);
+    expect(find.textContaining('esqueceu este monitor'), findsOneWidget);
+    expect(find.byKey(const Key('paired-cam-1')), findsNothing);
+
+    // Let the screen release the renderer while the mock is still in place.
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
   });
 
   testWidgets('typed address and PIN are validated', (tester) async {
