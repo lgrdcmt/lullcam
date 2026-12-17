@@ -18,6 +18,7 @@ void main() {
       const PingMessage(0),
       const PongMessage(41),
       const SoundMessage(SoundEvent(level: 0.25)),
+      const LevelMessage(0.125),
       SoundConfigMessage(
         SoundDetectionConfig(
           threshold: 0.3,
@@ -38,6 +39,7 @@ void main() {
       '{"type":"ping"}',
       '{"type":"ping","seq":"1"}',
       '{"type":"sound","level":7}',
+      '{"type":"level","level":-1}',
       '{"type":"sound_config","threshold":0}',
     ]) {
       expect(ChannelMessage.decode(text), isNull, reason: text);

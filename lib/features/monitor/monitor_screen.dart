@@ -80,6 +80,11 @@ class _MonitorScreenState extends State<MonitorScreen> {
   /// When the camera last heard the baby, shown until dismissed.
   DateTime? _lastSoundAt;
 
+  /// The loss being recovered from. While reconnecting, the "Conexão
+  /// perdida" screen stays up (with its Silenciar button) instead of a
+  /// spinner over the last video frame.
+  MonitorDisconnected? _lost;
+
   /// Repeats the "connection lost" alarm while the connection is down.
   Timer? _lostAlarm;
   bool _lostAlarmSilenced = false;
@@ -273,8 +278,14 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   void _onSessionState(MonitorSessionState state) {
     if (!mounted) return;
-    if (state is MonitorConnected) _stopLostAlarm();
-    if (state is MonitorDisconnected && state.isLost) _startLostAlarm();
+    if (state is MonitorConnected) {
+      _stopLostAlarm();
+      _lost = null;
+    }
+    if (state is MonitorDisconnected && state.isLost) {
+      _startLostAlarm();
+      _lost = state;
+    }
     setState(() => _state = state);
     switch (state) {
       case MonitorConnected():
@@ -311,6 +322,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   void _stopLostAlarm() {
+    _lost = null;
     _lostAlarm?.cancel();
     _lostAlarm = null;
     _lostAlarmSilenced = false;
@@ -319,6 +331,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   Future<void> _openSoundSettings() => showSoundSettingsSheet(
     context,
     initial: _soundConfig,
+    levels: _session?.levels,
     onChanged: (config) {
       _soundConfig = config;
       _session?.soundConfig = config;
@@ -677,7 +690,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
           _renderer,
           objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
         ),
-        if (state is MonitorConnecting)
+        if (state is MonitorConnecting && _lost == null)
           const Center(child: CircularProgressIndicator()),
         if (_lastSoundAt case final at? when state is MonitorConnected)
           Positioned(
@@ -689,12 +702,16 @@ class _MonitorScreenState extends State<MonitorScreen> {
               onDismiss: () => setState(() => _lastSoundAt = null),
             ),
           ),
-        if (state is MonitorDisconnected)
+        if (state is MonitorDisconnected ||
+            (state is MonitorConnecting && _lost != null))
           _DisconnectedBanner(
-            state: state,
-            detail: _retryDetail(),
+            state: state is MonitorDisconnected ? state : _lost!,
+            detail: state is MonitorConnecting
+                ? 'Reconectando…'
+                : _retryDetail(),
             onSilence: _lostAlarm == null ? null : _silenceLostAlarm,
-            onReconnect: _connecting || _target == null
+            onReconnect:
+                _connecting || _target == null || state is MonitorConnecting
                 ? null
                 : () => _connectTo(_target!, retry: true),
             onBack: _disconnect,

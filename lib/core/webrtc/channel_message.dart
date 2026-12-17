@@ -10,6 +10,8 @@ import '../audio/sound_event.dart';
 /// - `{"type":"ping","seq":n}` monitor to camera, every 2 s
 /// - `{"type":"pong","seq":n}` camera to monitor, right away
 /// - `{"type":"sound","level":x}` camera to monitor, the baby made noise
+/// - `{"type":"level","level":x}` camera to monitor, twice a second: the
+///   current microphone level, for the live meter in the settings
 /// - `{"type":"sound_config","threshold":x,"minDurationMs":n,...}` monitor to
 ///   camera, when the channel opens and whenever the parent changes it
 sealed class ChannelMessage {
@@ -30,6 +32,7 @@ sealed class ChannelMessage {
         PingMessage.messageType => PingMessage(_readSeq(json)),
         PongMessage.messageType => PongMessage(_readSeq(json)),
         SoundEvent.messageType => SoundMessage(SoundEvent.fromJson(json)),
+        LevelMessage.messageType => LevelMessage(_readLevel(json)),
         SoundDetectionConfig.messageType => SoundConfigMessage(
           SoundDetectionConfig.fromJson(json),
         ),
@@ -43,6 +46,12 @@ sealed class ChannelMessage {
   Map<String, Object?> toJson();
 
   String encode() => jsonEncode(toJson());
+
+  static double _readLevel(Map<String, Object?> json) {
+    final level = json['level'];
+    if (level is num && level >= 0 && level <= 1) return level.toDouble();
+    throw FormatException('"level" must be a number in [0, 1]', level);
+  }
 
   static int _readSeq(Map<String, Object?> json) {
     final seq = json['seq'];
@@ -102,6 +111,25 @@ final class SoundMessage extends ChannelMessage {
 
   @override
   int get hashCode => event.hashCode;
+}
+
+/// The microphone level right now (0.0 to 1.0), for the live meter.
+final class LevelMessage extends ChannelMessage {
+  const LevelMessage(this.level);
+
+  static const String messageType = 'level';
+
+  final double level;
+
+  @override
+  Map<String, Object?> toJson() => {'type': messageType, 'level': level};
+
+  @override
+  bool operator ==(Object other) =>
+      other is LevelMessage && other.level == level;
+
+  @override
+  int get hashCode => Object.hash(messageType, level);
 }
 
 /// New sound detection settings, chosen on the monitor.

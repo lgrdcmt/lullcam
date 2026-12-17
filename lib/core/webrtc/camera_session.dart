@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../audio/sound_detector.dart';
 import '../audio/sound_sampler.dart';
 import '../signaling/signaling_message.dart';
@@ -59,6 +61,12 @@ class CameraSession {
   /// How often the microphone level is read.
   final Duration soundSampleInterval;
 
+  /// The live level goes to the monitor once every this many samples
+  /// (twice a second by default), as the loudest of them.
+  static const int _levelEvery = 2;
+  double _levelPeak = 0;
+  int _levelCount = 0;
+
   /// Shared by all monitors, so settings survive a reconnection.
   final _detector = SoundDetector();
   SoundSampler? _sampler;
@@ -117,7 +125,11 @@ class CameraSession {
     final sampler = SoundSampler(
       readStats: peer.microphoneStats,
       detector: _detector,
-      onEvent: (event) => peer.sendOnChannel(SoundMessage(event).encode()),
+      onEvent: (event) {
+        debugPrint('LullCam camera: sound ${event.level}');
+        peer.sendOnChannel(SoundMessage(event).encode());
+      },
+      onLevel: (level) => _onLevel(peer, level),
       interval: soundSampleInterval,
     );
     _sampler = sampler;
@@ -166,13 +178,22 @@ class CameraSession {
     }
   }
 
+  void _onLevel(RtcPeer peer, double level) {
+    if (level > _levelPeak) _levelPeak = level;
+    if (++_levelCount < _levelEvery) return;
+    peer.sendOnChannel(LevelMessage(_levelPeak).encode());
+    _levelPeak = 0;
+    _levelCount = 0;
+  }
+
   void _onChannelMessage(RtcPeer peer, String text) {
     switch (ChannelMessage.decode(text)) {
       case PingMessage(:final seq):
         peer.sendOnChannel(PongMessage(seq).encode());
       case SoundConfigMessage(:final config):
+        debugPrint('LullCam camera: sound config $config');
         _detector.config = config;
-      case PongMessage() || SoundMessage() || null:
+      case PongMessage() || SoundMessage() || LevelMessage() || null:
         break;
     }
   }

@@ -14,6 +14,7 @@ class SoundSampler {
     required this.readStats,
     required this.detector,
     required this.onEvent,
+    this.onLevel,
     this.interval = defaultInterval,
   });
 
@@ -22,6 +23,9 @@ class SoundSampler {
   final Future<AudioSourceStats?> Function() readStats;
   final SoundDetector detector;
   final void Function(SoundEvent event) onEvent;
+
+  /// Every level read, for a live meter.
+  final void Function(double level)? onLevel;
   final Duration interval;
 
   final _meter = AudioLevelMeter();
@@ -56,6 +60,7 @@ class SoundSampler {
       if (!isRunning || stats == null) return;
       final level = _meter.update(stats);
       if (level == null) return;
+      onLevel?.call(level);
       final event = detector.addSample(level, _clock.elapsed);
       if (event != null) onEvent(event);
     } on Object {

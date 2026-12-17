@@ -63,7 +63,8 @@ Repita com o iPhone, em outro terminal, para os dois rodarem ao mesmo tempo.
 - No iPhone, o botão de ajustes (ícone de controles) abre **Alerta de barulho**:
   *Sensibilidade* de 1 a 10 e quanto tempo de barulho antes de avisar. Teste com a
   sensibilidade no máximo (resmungos já avisam) e no mínimo (só barulho forte). O ajuste
-  fica salvo no iPhone e vale também depois de reconectar.
+  fica salvo no iPhone e vale também depois de reconectar. A barra mostra o som do quarto
+  ao vivo; a linha é o ponto em que o alerta dispara.
 - O Simulador vibra? Não: a vibração só aparece no iPhone de verdade. O som toca no
   Simulador.
 - Se a câmera for reaberta (PIN novo), o monitor reconecta sozinho, sem pedir o PIN.

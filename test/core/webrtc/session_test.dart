@@ -173,6 +173,7 @@ void main() {
       soundConfig: soundConfig,
       heartbeatInterval: const Duration(milliseconds: 20),
       heartbeatTimeout: const Duration(milliseconds: 120),
+      connectTimeout: const Duration(milliseconds: 300),
     );
     monitors.add(session);
     return (session, peer);
@@ -273,6 +274,20 @@ void main() {
     expect(second.state, isA<MonitorConnecting>());
   });
 
+  test('a data channel that never opens counts as lost', () async {
+    final (monitor, monitorPeer) = await connectMonitor();
+    await waitFor(() => cameraPeers.length == 1);
+    // WebRTC says connected, but the channel never opens (stuck ICE).
+    monitorPeer.emitState(RtcPeerState.connected);
+    await waitFor(() => monitor.state is MonitorConnected);
+
+    await waitFor(() => monitor.state is MonitorDisconnected, 'timeout');
+    expect(
+      (monitor.state as MonitorDisconnected).reason,
+      SignalingDisconnectReason.connectionLost,
+    );
+  });
+
   group('data channel', () {
     Future<(MonitorSession, FakePeer, FakePeer)> connected([
       SoundDetectionConfig? soundConfig,
@@ -341,6 +356,48 @@ void main() {
       final changed = config.copyWith(threshold: 0.05);
       monitor.soundConfig = changed;
       expect(cameraPeer.remote!.sent.last, SoundConfigMessage(changed));
+    });
+
+    test('connect timeout does not fire once the channel is open', () async {
+      final (monitor, _, _) = await connected();
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      expect(monitor.state, isA<MonitorConnected>());
+    });
+
+    test('camera streams the microphone level to the monitor', () async {
+      final (monitor, _, cameraPeer) = await connected();
+      final levels = <double>[];
+      monitor.levels.listen(levels.add);
+      cameraPeer.micStats = (
+        audioLevel: 0.3,
+        totalAudioEnergy: null,
+        totalSamplesDuration: null,
+      );
+      await waitFor(() => levels.length >= 3, 'levels');
+      expect(levels.last, closeTo(0.3, 1e-9));
+    });
+
+    test('alerts again after a quiet break once the cooldown passed', () async {
+      final config = SoundDetectionConfig(
+        threshold: 0.2,
+        minDuration: const Duration(milliseconds: 40),
+        cooldown: const Duration(milliseconds: 150),
+      );
+      final (monitor, _, cameraPeer) = await connected(config);
+      final sounds = <SoundEvent>[];
+      monitor.sounds.listen(sounds.add);
+      void mic(double level) => cameraPeer.micStats = (
+        audioLevel: level,
+        totalAudioEnergy: null,
+        totalSamplesDuration: null,
+      );
+
+      mic(0.6);
+      await waitFor(() => sounds.length == 1, 'first sound');
+      mic(0.01);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      mic(0.5);
+      await waitFor(() => sounds.length == 2, 'second sound');
     });
 
     test('loud microphone on the camera alerts the monitor', () async {
