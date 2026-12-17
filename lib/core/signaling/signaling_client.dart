@@ -1,43 +1,87 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../pairing/credentials.dart';
 import 'pin.dart';
 import 'signaling_exception.dart';
 import 'signaling_message.dart';
 
+/// How the monitor proves it may connect.
+sealed class MonitorAuth {
+  const MonitorAuth();
+}
+
+/// First pairing: the 6 digit PIN shown on the camera (typed or read from the
+/// QR code). On success the camera hands out a secret for next time.
+final class PinAuth extends MonitorAuth {
+  const PinAuth(this.pin);
+
+  final String pin;
+
+  @override
+  String toString() => 'PinAuth()';
+}
+
+/// Already paired: proves knowledge of the secret without sending it.
+final class SecretAuth extends MonitorAuth {
+  const SecretAuth(this.secret);
+
+  final List<int> secret;
+
+  @override
+  String toString() => 'SecretAuth()';
+}
+
 /// WebSocket signaling client that runs on the monitor.
 ///
 /// Create it with [SignalingClient.connect], which only returns once the
-/// camera has accepted the PIN.
+/// camera has accepted the monitor and proved who it is.
 class SignalingClient {
   SignalingClient._(this._socket);
 
   final WebSocket _socket;
 
+  /// Id the camera sent in its [ChallengeMessage].
+  late final String cameraId;
+
   /// Name the camera sent in its [WelcomeMessage], e.g. "Quarto do bebê".
   late final String cameraName;
+
+  /// The pairing secret: new after a [PinAuth], the same after a
+  /// [SecretAuth]. Store it to reconnect without the PIN.
+  late final List<int> secret;
+
+  /// Whether this connection created a new pairing (with the PIN).
+  late final bool newlyPaired;
 
   final _messages = StreamController<SignalingMessage>();
   final _done = Completer<SignalingDisconnectReason>();
   SignalingDisconnectReason? _reason;
 
-  /// Connects to the camera at [host]:[port] and authenticates with [pin].
+  /// Connects to the camera at [host]:[port] and authenticates with [auth].
   ///
-  /// [timeout] covers both the TCP connection and the PIN check.
+  /// [deviceId] and [name] identify this monitor. With [expectedCameraId],
+  /// the connection fails with [SignalingErrorCode.wrongCamera] if another
+  /// camera answers at that address.
+  ///
+  /// [timeout] covers both the TCP connection and the handshake.
   ///
   /// Throws a [SignalingException] whose code tells the UI what to show:
   /// [SignalingErrorCode.invalidPin], [SignalingErrorCode.locked] (with
-  /// `retryAfter`), [SignalingErrorCode.unreachable],
-  /// [SignalingErrorCode.timeout], and so on.
+  /// `retryAfter`), [SignalingErrorCode.notPaired],
+  /// [SignalingErrorCode.unreachable], [SignalingErrorCode.timeout], and so
+  /// on.
   static Future<SignalingClient> connect({
     required String host,
     required int port,
-    required String pin,
+    required String deviceId,
     required String name,
+    required MonitorAuth auth,
+    String? expectedCameraId,
     Duration timeout = const Duration(seconds: 10),
     Duration? pingInterval = const Duration(seconds: 5),
   }) async {
-    if (!isValidPinFormat(pin)) {
+    if (auth is PinAuth && !isValidPinFormat(auth.pin)) {
       throw const SignalingException(
         SignalingErrorCode.invalidPin,
         'PIN must have $pinLength digits',
@@ -68,7 +112,111 @@ class SignalingClient {
     socket.pingInterval = pingInterval;
 
     final client = SignalingClient._(socket);
-    final welcome = Completer<WelcomeMessage>();
+    final monitorNonce = generateNonce();
+    ChallengeMessage? challenge;
+    final welcome = Completer<void>();
+
+    void fail(SignalingException e) {
+      if (!welcome.isCompleted) welcome.completeError(e);
+    }
+
+    void onHandshake(SignalingMessage message) {
+      switch (message) {
+        case ChallengeMessage() when challenge == null:
+          if (message.version != signalingProtocolVersion) {
+            fail(
+              const SignalingException(
+                SignalingErrorCode.unsupportedVersion,
+                'Camera speaks another version',
+              ),
+            );
+            return;
+          }
+          if (expectedCameraId != null &&
+              message.cameraId != expectedCameraId) {
+            fail(
+              const SignalingException(
+                SignalingErrorCode.wrongCamera,
+                'Another camera answered at this address',
+              ),
+            );
+            return;
+          }
+          challenge = message;
+          socket.add(
+            HelloMessage(
+              name: name,
+              deviceId: deviceId,
+              nonce: monitorNonce,
+              pin: switch (auth) {
+                PinAuth(:final pin) => pin,
+                SecretAuth() => null,
+              },
+              proof: switch (auth) {
+                PinAuth() => null,
+                SecretAuth(:final secret) => computeProof(
+                  secret: secret,
+                  role: ProofRole.monitor,
+                  cameraId: message.cameraId,
+                  monitorId: deviceId,
+                  cameraNonce: message.nonce,
+                  monitorNonce: monitorNonce,
+                ),
+              },
+            ).encode(),
+          );
+        case WelcomeMessage() when challenge != null:
+          final List<int> secret;
+          try {
+            secret = switch (auth) {
+              SecretAuth(:final secret) => secret,
+              PinAuth() => decodeBase64Url(message.secret ?? ''),
+            };
+          } on FormatException {
+            fail(
+              const SignalingException(
+                SignalingErrorCode.protocolError,
+                'Invalid secret',
+              ),
+            );
+            return;
+          }
+          final expected = computeProof(
+            secret: secret,
+            role: ProofRole.camera,
+            cameraId: challenge!.cameraId,
+            monitorId: deviceId,
+            cameraNonce: challenge!.nonce,
+            monitorNonce: monitorNonce,
+          );
+          if (secret.length < secretLength ||
+              !constantTimeEquals(expected, message.proof)) {
+            fail(
+              const SignalingException(
+                SignalingErrorCode.wrongCamera,
+                'Camera could not prove the pairing',
+              ),
+            );
+            return;
+          }
+          client
+            ..cameraId = challenge!.cameraId
+            ..cameraName = message.name
+            ..secret = secret
+            ..newlyPaired = auth is PinAuth;
+          welcome.complete();
+        case ErrorMessage(:final code, :final retryAfter):
+          fail(SignalingException(code, message.message, retryAfter));
+        default:
+          fail(
+            const SignalingException(
+              SignalingErrorCode.protocolError,
+              'Unexpected message during the handshake',
+            ),
+          );
+      }
+    }
+
     socket.listen(
       (data) {
         if (welcome.isCompleted) {
@@ -77,45 +225,24 @@ class SignalingClient {
           return;
         }
         try {
-          final message = SignalingMessage.decode(data as String);
-          switch (message) {
-            case WelcomeMessage():
-              client.cameraName = message.name;
-              welcome.complete(message);
-            case ErrorMessage(:final code, :final retryAfter):
-              welcome.completeError(
-                SignalingException(code, message.message, retryAfter),
-              );
-            default:
-              welcome.completeError(
-                const SignalingException(
-                  SignalingErrorCode.protocolError,
-                  'Expected welcome',
-                ),
-              );
-          }
-        } on Object catch (e) {
-          welcome.completeError(
-            SignalingException(SignalingErrorCode.protocolError, '$e'),
-          );
+          if (data is! String) throw const FormatException('Binary frame');
+          onHandshake(SignalingMessage.decode(data));
+        } on FormatException catch (e) {
+          fail(SignalingException(SignalingErrorCode.protocolError, '$e'));
         }
       },
       onDone: () {
-        if (!welcome.isCompleted) {
-          welcome.completeError(
-            const SignalingException(
-              SignalingErrorCode.unreachable,
-              'Camera closed the connection',
-            ),
-          );
-        }
+        fail(
+          const SignalingException(
+            SignalingErrorCode.unreachable,
+            'Camera closed the connection',
+          ),
+        );
         client._handleDone();
       },
       onError: (Object _) {},
       cancelOnError: false,
     );
-
-    socket.add(HelloMessage(pin: pin, name: name).encode());
 
     try {
       await welcome.future.timeout(timeout);
@@ -123,7 +250,7 @@ class SignalingClient {
       await socket.close(WebSocketStatus.goingAway);
       throw const SignalingException(
         SignalingErrorCode.timeout,
-        'Camera did not answer the PIN',
+        'Camera did not answer the handshake',
       );
     } on SignalingException {
       await socket.close(WebSocketStatus.normalClosure);
@@ -182,7 +309,10 @@ class SignalingClient {
         _closeWith(SignalingDisconnectReason.bye);
       case ErrorMessage(code: SignalingErrorCode.replaced):
         _closeWith(SignalingDisconnectReason.replaced);
-      case ErrorMessage() || HelloMessage() || WelcomeMessage():
+      case ErrorMessage() ||
+          ChallengeMessage() ||
+          HelloMessage() ||
+          WelcomeMessage():
         _closeWith(SignalingDisconnectReason.protocolError);
     }
   }

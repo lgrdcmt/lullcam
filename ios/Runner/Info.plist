@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>O LullCam usa a câmera para transmitir o vídeo do bebê para o monitor na sua rede local. / LullCam uses the camera to stream video of your baby to the monitor on your local network.</string>
+	<string>O LullCam usa a câmera para transmitir o vídeo do bebê para o monitor na sua rede local e para ler o QR code de pareamento. / LullCam uses the camera to stream video of your baby to the monitor on your local network and to read the pairing QR code.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>O LullCam usa o microfone para transmitir o áudio e detectar quando o bebê faz barulho. / LullCam uses the microphone to stream audio and detect when your baby makes noise.</string>
 	<key>NSLocalNetworkUsageDescription</key>

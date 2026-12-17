@@ -4,7 +4,9 @@ import 'package:lullcam/core/signaling/signaling_message.dart';
 void main() {
   group('round trip', () {
     final messages = <SignalingMessage>[
-      const WelcomeMessage(name: 'Quarto do bebê'),
+      const WelcomeMessage(name: 'Quarto do bebê', proof: 'p'),
+      const WelcomeMessage(name: 'Quarto do bebê', proof: 'p', secret: 's'),
+      const ChallengeMessage(cameraId: 'cam', nonce: 'n'),
       const ErrorMessage(
         code: SignalingErrorCode.locked,
         message: 'Too many wrong PINs',
@@ -28,19 +30,61 @@ void main() {
       });
     }
 
-    test('hello', () {
-      const hello = HelloMessage(pin: '012345', name: 'iPhone');
+    test('hello with PIN', () {
+      const hello = HelloMessage(
+        pin: '012345',
+        name: 'iPhone',
+        deviceId: 'dev',
+        nonce: 'n',
+      );
       final decoded = SignalingMessage.decode(hello.encode()) as HelloMessage;
       expect(decoded.pin, '012345');
+      expect(decoded.proof, isNull);
       expect(decoded.name, 'iPhone');
+      expect(decoded.deviceId, 'dev');
+      expect(decoded.nonce, 'n');
       expect(decoded.version, signalingProtocolVersion);
+    });
+
+    test('hello with proof', () {
+      const hello = HelloMessage(
+        proof: 'abc',
+        name: 'iPhone',
+        deviceId: 'dev',
+        nonce: 'n',
+      );
+      final decoded = SignalingMessage.decode(hello.encode()) as HelloMessage;
+      expect(decoded.pin, isNull);
+      expect(decoded.proof, 'abc');
     });
   });
 
-  test('hello does not leak the PIN in toString', () {
+  test('hello and welcome do not leak secrets in toString', () {
     expect(
-      const HelloMessage(pin: '987654', name: 'iPhone').toString(),
+      const HelloMessage(
+        pin: '987654',
+        name: 'iPhone',
+        deviceId: 'd',
+        nonce: 'n',
+      ).toString(),
       isNot(contains('987654')),
+    );
+    expect(
+      const HelloMessage(
+        proof: 'secret-proof',
+        name: 'iPhone',
+        deviceId: 'd',
+        nonce: 'n',
+      ).toString(),
+      isNot(contains('secret-proof')),
+    );
+    expect(
+      const WelcomeMessage(
+        name: 'x',
+        proof: 'p',
+        secret: 'top-secret',
+      ).toString(),
+      isNot(contains('top-secret')),
     );
   });
 

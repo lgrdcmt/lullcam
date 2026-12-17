@@ -3,30 +3,54 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lullcam/core/pairing/credentials.dart';
 import 'package:lullcam/core/signaling/signaling.dart';
 
 const _pin = '042137';
+const _nonce = 'monitor-nonce-0123456789';
+
+HelloMessage _hello({
+  int version = signalingProtocolVersion,
+  String name = 'raw',
+  String deviceId = 'raw-monitor',
+  String? pin = _pin,
+  String? proof,
+}) => HelloMessage(
+  version: version,
+  name: name,
+  deviceId: deviceId,
+  nonce: _nonce,
+  pin: pin,
+  proof: proof,
+);
 
 /// Opens a raw WebSocket to [server] to send things a well behaved client
 /// never would.
 Future<WebSocket> _rawSocket(SignalingServer server) =>
     WebSocket.connect('ws://127.0.0.1:${server.port}/');
 
-/// Collects every message from [socket] until it closes.
+/// Collects every message from [socket] until it closes, without the
+/// challenge the camera always sends first.
 Future<List<Map<String, Object?>>> _drain(WebSocket socket) async => [
   await for (final data in socket)
-    jsonDecode(data as String) as Map<String, Object?>,
+    if (jsonDecode(data as String) case final Map<String, Object?> json
+        when json['type'] != ChallengeMessage.typeName)
+      json,
 ];
 
 void main() {
   late SignalingServer server;
+  late InMemoryPairedMonitors paired;
   late List<SignalingServerEvent> events;
   late StreamSubscription<SignalingServerEvent> subscription;
 
   Future<void> startServer({PinAttemptGuard? guard, Duration? authTimeout}) {
+    paired = InMemoryPairedMonitors();
     server = SignalingServer(
       pin: _pin,
       cameraName: 'Quarto do bebê',
+      cameraId: 'camera-1',
+      pairedMonitors: paired,
       guard: guard,
       authTimeout: authTimeout ?? const Duration(seconds: 10),
     );
@@ -38,11 +62,16 @@ void main() {
   Future<SignalingClient> connect({
     String pin = _pin,
     String name = 'iPhone',
+    String deviceId = 'monitor-1',
+    MonitorAuth? auth,
+    String? expectedCameraId,
   }) => SignalingClient.connect(
     host: '127.0.0.1',
     port: server.port,
-    pin: pin,
+    deviceId: deviceId,
     name: name,
+    auth: auth ?? PinAuth(pin),
+    expectedCameraId: expectedCameraId,
     timeout: const Duration(seconds: 2),
   );
 
@@ -71,15 +100,111 @@ void main() {
   group('pairing', () {
     setUp(startServer);
 
-    test('right PIN connects both sides', () async {
+    test('right PIN connects both sides and pairs them', () async {
       final client = await connect();
 
       expect(client.cameraName, 'Quarto do bebê');
+      expect(client.cameraId, 'camera-1');
       expect(client.isConnected, isTrue);
-      expect((await nextEvent<PeerConnected>()).name, 'iPhone');
+      expect(client.newlyPaired, isTrue);
+      expect(client.secret, hasLength(secretLength));
+      expect(paired.secretFor('monitor-1'), client.secret);
+      final event = await nextEvent<PeerConnected>();
+      expect(event.name, 'iPhone');
+      expect(event.monitorId, 'monitor-1');
+      expect(event.newlyPaired, isTrue);
       expect(server.hasPeer, isTrue);
       expect(server.peerName, 'iPhone');
+      expect(server.peerId, 'monitor-1');
       await client.close();
+    });
+
+    test('a paired monitor comes back with its secret, no PIN', () async {
+      final first = await connect();
+      final secret = first.secret;
+      await first.close();
+      await nextEvent<PeerConnected>();
+
+      final again = await connect(
+        auth: SecretAuth(secret),
+        expectedCameraId: 'camera-1',
+      );
+      expect(again.newlyPaired, isFalse);
+      expect(again.secret, secret);
+      final event = await nextEvent<PeerConnected>();
+      expect(event.newlyPaired, isFalse);
+      expect(event.monitorId, 'monitor-1');
+      await again.close();
+    });
+
+    test('the secret also works after the camera changes its PIN', () async {
+      final first = await connect();
+      final secret = first.secret;
+      await first.close();
+      await server.stop();
+
+      // The camera reopens: same id and pairings, new PIN and port.
+      server = SignalingServer(
+        pin: '999999',
+        cameraName: 'Quarto do bebê',
+        cameraId: 'camera-1',
+        pairedMonitors: paired,
+      );
+      await server.start(address: InternetAddress.loopbackIPv4);
+      final again = await connect(auth: SecretAuth(secret));
+      expect(again.isConnected, isTrue);
+      await again.close();
+    });
+
+    test('a forgotten monitor is told it is not paired', () async {
+      final first = await connect();
+      final secret = first.secret;
+      await first.close();
+      paired.forget('monitor-1');
+
+      await expectLater(
+        connect(auth: SecretAuth(secret)),
+        throwsSignaling(SignalingErrorCode.notPaired),
+      );
+    });
+
+    test('a wrong secret is refused', () async {
+      await (await connect()).close();
+      await expectLater(
+        connect(auth: SecretAuth(generateSecret())),
+        throwsSignaling(SignalingErrorCode.invalidProof),
+      );
+      expect(server.hasPeer, isFalse);
+    });
+
+    test('wrong secrets do not lock PIN pairing', () async {
+      await (await connect()).close();
+      for (var i = 0; i < 6; i++) {
+        await expectLater(
+          connect(auth: SecretAuth(generateSecret())),
+          throwsSignaling(SignalingErrorCode.invalidProof),
+        );
+      }
+      final client = await connect(deviceId: 'monitor-2');
+      expect(client.isConnected, isTrue);
+      await client.close();
+    });
+
+    test('another camera at the expected address is detected', () async {
+      await expectLater(
+        connect(expectedCameraId: 'some-other-camera'),
+        throwsSignaling(SignalingErrorCode.wrongCamera),
+      );
+      expect(events, isEmpty);
+    });
+
+    test('forgetting the connected monitor drops it', () async {
+      final client = await connect();
+      await nextEvent<PeerConnected>();
+      await server.disconnectMonitor('someone-else');
+      expect(server.hasPeer, isTrue);
+      await server.disconnectMonitor('monitor-1');
+      expect(await client.done, SignalingDisconnectReason.bye);
     });
 
     test('wrong PIN is refused', () async {
@@ -105,7 +230,8 @@ void main() {
         SignalingClient.connect(
           host: '127.0.0.1',
           port: port,
-          pin: _pin,
+          deviceId: 'monitor-1',
+          auth: const PinAuth(_pin),
           name: 'iPhone',
           timeout: const Duration(seconds: 2),
         ),
@@ -182,17 +308,36 @@ void main() {
     test('rejects other protocol versions', () async {
       await startServer();
       final socket = await _rawSocket(server);
-      socket.add(
-        const HelloMessage(version: 99, pin: _pin, name: 'x').encode(),
-      );
+      socket.add(_hello(version: 99).encode());
       expect((await _drain(socket)).single['code'], 'unsupported_version');
     });
 
     test('rejects oversized messages', () async {
       await startServer();
       final socket = await _rawSocket(server);
-      socket.add(HelloMessage(pin: _pin, name: 'x' * (70 * 1024)).encode());
+      socket.add(_hello(name: 'x' * (70 * 1024)).encode());
       expect((await _drain(socket)).single['code'], 'protocol_error');
+    });
+
+    test('rejects a hello with both or neither PIN and proof', () async {
+      await startServer();
+      for (final hello in [_hello(pin: null), _hello(proof: 'abc')]) {
+        final socket = await _rawSocket(server);
+        socket.add(hello.encode());
+        expect((await _drain(socket)).single['code'], 'protocol_error');
+      }
+    });
+
+    test('sends the challenge first', () async {
+      await startServer();
+      final socket = await _rawSocket(server);
+      final first = SignalingMessage.decode(await socket.first as String);
+      expect(
+        first,
+        isA<ChallengeMessage>()
+            .having((m) => m.cameraId, 'cameraId', 'camera-1')
+            .having((m) => m.nonce.length, 'nonce', greaterThan(16)),
+      );
     });
   });
 
@@ -265,7 +410,7 @@ void main() {
 
     test('monitor vanishing is reported as connection lost', () async {
       final socket = await _rawSocket(server);
-      socket.add(const HelloMessage(pin: _pin, name: 'raw').encode());
+      socket.add(_hello().encode());
       await nextEvent<PeerConnected>();
       await socket.close();
       expect(
@@ -277,7 +422,7 @@ void main() {
     test('a new monitor replaces the old one', () async {
       final first = await connect(name: 'old');
       await nextEvent<PeerConnected>();
-      final second = await connect(name: 'new');
+      final second = await connect(name: 'new', deviceId: 'monitor-2');
 
       expect(await first.done, SignalingDisconnectReason.replaced);
       expect(
@@ -305,13 +450,10 @@ void main() {
 
     test('handshake messages cannot be sent by hand', () async {
       final client = await connect();
-      expect(
-        () => client.send(const HelloMessage(pin: _pin, name: 'x')),
-        throwsArgumentError,
-      );
+      expect(() => client.send(_hello()), throwsArgumentError);
       await nextEvent<PeerConnected>();
       expect(
-        () => server.send(const WelcomeMessage(name: 'x')),
+        () => server.send(const WelcomeMessage(name: 'x', proof: 'x')),
         throwsArgumentError,
       );
       await client.close();
@@ -319,12 +461,32 @@ void main() {
   });
 
   test('camera vanishing is reported as connection lost', () async {
-    // A fake camera that accepts the PIN and then drops the socket.
+    // A fake camera that accepts the monitor and then drops the socket.
+    final secret = generateSecret();
     final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     http.listen((request) async {
       final socket = await WebSocketTransformer.upgrade(request);
-      await socket.first;
-      socket.add(const WelcomeMessage(name: 'fake').encode());
+      socket.add(
+        const ChallengeMessage(
+          cameraId: 'fake',
+          nonce: 'camera-nonce',
+        ).encode(),
+      );
+      final hello =
+          SignalingMessage.decode(await socket.first as String) as HelloMessage;
+      socket.add(
+        WelcomeMessage(
+          name: 'fake',
+          proof: computeProof(
+            secret: secret,
+            role: ProofRole.camera,
+            cameraId: 'fake',
+            monitorId: hello.deviceId,
+            cameraNonce: 'camera-nonce',
+            monitorNonce: hello.nonce,
+          ),
+        ).encode(),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await socket.close();
     });
@@ -334,11 +496,40 @@ void main() {
     final client = await SignalingClient.connect(
       host: '127.0.0.1',
       port: http.port,
-      pin: _pin,
+      deviceId: 'monitor-1',
+      auth: SecretAuth(secret),
       name: 'iPhone',
     );
     expect(await client.done, SignalingDisconnectReason.connectionLost);
     expect(client.isConnected, isFalse);
+    await http.close(force: true);
+  });
+
+  test('a camera that cannot prove the secret is refused', () async {
+    // Answers at the right address with the right id, but does not know the
+    // secret (e.g. someone else announcing the same camera id).
+    final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    http.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(request);
+      socket.add(
+        const ChallengeMessage(cameraId: 'cam', nonce: 'camera-nonce').encode(),
+      );
+      await socket.first;
+      socket.add(const WelcomeMessage(name: 'fake', proof: 'nope').encode());
+    });
+    await startServer();
+
+    await expectLater(
+      SignalingClient.connect(
+        host: '127.0.0.1',
+        port: http.port,
+        deviceId: 'monitor-1',
+        auth: SecretAuth(generateSecret()),
+        name: 'iPhone',
+        expectedCameraId: 'cam',
+      ),
+      throwsSignaling(SignalingErrorCode.wrongCamera),
+    );
     await http.close(force: true);
   });
 }
