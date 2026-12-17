@@ -17,6 +17,8 @@ Babá eletrônica open source: um aparelho vira **câmera** (fica no quarto do b
 - **flutter_webrtc**: vídeo, áudio e data channel P2P (DTLS-SRTP já criptografa a mídia)
 - **bonsoir**: descoberta na rede local via mDNS/Bonjour
 - **qr_flutter** e **mobile_scanner**: pareamento por QR code
+- **flutter_secure_storage**: guarda os segredos de pareamento no Keychain (iOS) e no Keystore (Android)
+- **crypto** (equipe do Dart): HMAC-SHA256 para provar o segredo de pareamento sem enviá-lo
 - **wakelock_plus**: impedir o bloqueio de tela no aparelho câmera
 
 Antes de adicionar qualquer outra dependência, justifique a escolha.
@@ -37,12 +39,13 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
 ### Pareamento
 
 1. A câmera inicia um servidor WebSocket numa porta livre e anuncia o serviço `_lullcam._tcp` via mDNS, com o nome do aparelho (ex.: "Quarto do bebê").
-2. A câmera exibe um **PIN de 6 dígitos** e um **QR code** com `lullcam://<ip>:<porta>?pin=<pin>`.
+2. A câmera exibe um **PIN de 6 dígitos** e um **QR code** com `lullcam://<ip>:<porta>?pin=<pin>&id=<cameraId>`.
 3. O monitor encontra a câmera de duas formas:
    - **Padrão:** lista de câmeras encontradas via mDNS e, em seguida, digitação do PIN
    - **Alternativa:** leitura do QR code (útil quando o roteador bloqueia mDNS ou isola clientes)
 4. Com o PIN validado, os dois trocam offer, answer e ICE candidates pelo WebSocket, e a mídia passa a trafegar direto via WebRTC.
 5. Sem STUN e sem TURN na v1: só candidatos de host na rede local.
+6. **Pareamento único:** o PIN só é usado na primeira vez. A câmera entrega um segredo que os dois guardam; depois disso o monitor reconecta com uma prova HMAC, mesmo com PIN, IP ou porta novos (detalhes em `docs/signaling.md`).
 
 ### Detecção de som
 
@@ -60,8 +63,9 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
 - [x] Tela inicial: escolher "Câmera" ou "Monitor"
 - [ ] Permissões de câmera, microfone e rede local
 - [ ] Preview local da câmera
-- [ ] Descoberta via mDNS + PIN
-- [ ] Pareamento por QR code
+- [x] Descoberta via mDNS + PIN
+- [x] Pareamento por QR code
+- [x] Pareamento único: segredo guardado nos dois lados, reconexão sem PIN e "Esquecer" nos dois lados
 - [ ] Stream de vídeo + áudio via WebRTC
 - [ ] Botão para desligar o vídeo e manter só o áudio (economiza bateria)
 - [ ] Detecção de som com alerta no monitor

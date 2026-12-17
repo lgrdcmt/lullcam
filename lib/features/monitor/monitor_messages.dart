@@ -19,6 +19,12 @@ String pairingErrorText(SignalingException error) {
     case SignalingErrorCode.unsupportedVersion:
       return 'A câmera usa outra versão do LullCam. Atualize os dois '
           'aparelhos.';
+    case SignalingErrorCode.notPaired || SignalingErrorCode.invalidProof:
+      return 'A câmera não reconhece mais este monitor. '
+          'Pareie de novo com o QR code ou o PIN.';
+    case SignalingErrorCode.wrongCamera:
+      return 'Outro aparelho respondeu nesse endereço. Confira se a câmera '
+          'está aberta e no mesmo Wi-Fi.';
     case SignalingErrorCode.protocolError ||
         SignalingErrorCode.replaced ||
         SignalingErrorCode.unknown:

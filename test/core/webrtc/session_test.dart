@@ -108,7 +108,8 @@ void main() {
     final client = await SignalingClient.connect(
       host: '127.0.0.1',
       port: server.port,
-      pin: _pin,
+      deviceId: 'device-$name',
+      auth: const PinAuth(_pin),
       name: name,
       timeout: const Duration(seconds: 2),
     );

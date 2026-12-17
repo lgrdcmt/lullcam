@@ -29,18 +29,36 @@ class ReconnectBackoff {
   void reset() => _attempt = 0;
 }
 
-/// Whether trying again with the same address and PIN can work.
+/// Whether trying again with the same pairing can work.
 ///
-/// A wrong PIN usually means the camera screen was reopened and shows a new
-/// PIN, so retrying would only lock the camera. Network failures are worth
-/// retrying: the camera may be back on the Wi-Fi in a moment.
+/// Network failures are worth retrying: the camera may be back on the Wi-Fi
+/// in a moment, maybe at another address that mDNS will find. If the camera
+/// forgot this monitor, or refuses the PIN, retrying would never work.
 bool shouldRetryAfter(SignalingErrorCode code) => switch (code) {
   SignalingErrorCode.unreachable ||
   SignalingErrorCode.timeout ||
+  SignalingErrorCode.wrongCamera ||
   SignalingErrorCode.protocolError ||
   SignalingErrorCode.replaced ||
   SignalingErrorCode.unknown => true,
   SignalingErrorCode.invalidPin ||
+  SignalingErrorCode.notPaired ||
+  SignalingErrorCode.invalidProof ||
   SignalingErrorCode.locked ||
   SignalingErrorCode.unsupportedVersion => false,
+};
+
+/// Whether the monitor should keep trying after an established connection
+/// ended for [reason].
+///
+/// A paired monitor also comes back after the camera said goodbye, so closing
+/// and reopening the camera needs no touch on the monitor. It gives up only
+/// when the parent hung up or another monitor took over (retrying would make
+/// the two monitors take turns kicking each other out).
+bool shouldReconnectAfter(SignalingDisconnectReason reason) => switch (reason) {
+  SignalingDisconnectReason.closedLocally ||
+  SignalingDisconnectReason.replaced => false,
+  SignalingDisconnectReason.bye ||
+  SignalingDisconnectReason.protocolError ||
+  SignalingDisconnectReason.connectionLost => true,
 };

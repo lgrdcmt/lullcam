@@ -4,7 +4,7 @@ import 'dart:convert';
 ///
 /// Bump it on breaking changes so that a camera and a monitor running
 /// different app versions fail with a clear error instead of misbehaving.
-const int signalingProtocolVersion = 1;
+const int signalingProtocolVersion = 2;
 
 /// Error codes sent by the camera in an [ErrorMessage].
 enum SignalingErrorCode {
@@ -25,6 +25,17 @@ enum SignalingErrorCode {
 
   /// Another monitor authenticated with the right PIN and took over.
   replaced('replaced'),
+
+  /// The monitor sent a proof, but the camera does not know its device id:
+  /// the camera forgot this monitor. Pair again with the PIN or QR code.
+  notPaired('not_paired'),
+
+  /// The proof does not match the secret the camera has for this monitor.
+  invalidProof('invalid_proof'),
+
+  /// Client side only: the device at this address is a different camera, or
+  /// it did not prove that it knows the pairing secret.
+  wrongCamera('wrong_camera'),
 
   /// Client side only: the camera could not be reached.
   unreachable('unreachable'),
@@ -50,10 +61,12 @@ enum SignalingErrorCode {
 ///
 /// Every message is a JSON object with a `type` field. The flow is:
 ///
-/// 1. monitor -> camera: [HelloMessage] with the PIN
-/// 2. camera -> monitor: [WelcomeMessage] or [ErrorMessage] (then close)
-/// 3. both ways: [OfferMessage], [AnswerMessage], [IceCandidateMessage]
-/// 4. either side: [ByeMessage] before closing on purpose
+/// 1. camera -> monitor: [ChallengeMessage] as soon as the socket opens
+/// 2. monitor -> camera: [HelloMessage] with the PIN (first pairing) or with
+///    a proof made with the pairing secret (already paired)
+/// 3. camera -> monitor: [WelcomeMessage] or [ErrorMessage] (then close)
+/// 4. both ways: [OfferMessage], [AnswerMessage], [IceCandidateMessage]
+/// 5. either side: [ByeMessage] before closing on purpose
 sealed class SignalingMessage {
   const SignalingMessage();
 
@@ -87,14 +100,24 @@ sealed class SignalingMessage {
   static SignalingMessage fromJson(Map<String, Object?> json) {
     final type = _string(json, 'type');
     return switch (type) {
+      ChallengeMessage.typeName => ChallengeMessage(
+        version: _int(json, 'version'),
+        cameraId: _string(json, 'cameraId'),
+        nonce: _string(json, 'nonce'),
+      ),
       HelloMessage.typeName => HelloMessage(
         version: _int(json, 'version'),
-        pin: _string(json, 'pin'),
         name: _string(json, 'name'),
+        deviceId: _string(json, 'deviceId'),
+        nonce: _string(json, 'nonce'),
+        pin: _optionalString(json, 'pin'),
+        proof: _optionalString(json, 'proof'),
       ),
       WelcomeMessage.typeName => WelcomeMessage(
         version: _int(json, 'version'),
         name: _string(json, 'name'),
+        proof: _string(json, 'proof'),
+        secret: _optionalString(json, 'secret'),
       ),
       ErrorMessage.typeName => ErrorMessage(
         code: SignalingErrorCode.fromWire(_string(json, 'code')),
@@ -141,21 +164,22 @@ sealed class SignalingMessage {
   }
 }
 
-/// First message from the monitor: proves it knows the PIN.
-final class HelloMessage extends SignalingMessage {
-  const HelloMessage({
+/// First message from the camera, sent as soon as the socket opens.
+///
+/// Says which camera this is, so a monitor can check it reached the camera it
+/// paired with, and carries the camera's nonce for this connection.
+final class ChallengeMessage extends SignalingMessage {
+  const ChallengeMessage({
     this.version = signalingProtocolVersion,
-    required this.pin,
-    required this.name,
+    required this.cameraId,
+    required this.nonce,
   });
 
-  static const typeName = 'hello';
+  static const typeName = 'challenge';
 
   final int version;
-  final String pin;
-
-  /// Human readable name of the monitor device, e.g. "iPhone".
-  final String name;
+  final String cameraId;
+  final String nonce;
 
   @override
   String get type => typeName;
@@ -164,20 +188,84 @@ final class HelloMessage extends SignalingMessage {
   Map<String, Object?> toJson() => {
     'type': type,
     'version': version,
-    'pin': pin,
-    'name': name,
+    'cameraId': cameraId,
+    'nonce': nonce,
   };
 
-  /// Never print the PIN in logs.
   @override
-  String toString() => 'HelloMessage(version: $version, name: $name)';
+  bool operator ==(Object other) =>
+      other is ChallengeMessage &&
+      other.version == version &&
+      other.cameraId == cameraId &&
+      other.nonce == nonce;
+
+  @override
+  int get hashCode => Object.hash(type, version, cameraId, nonce);
+
+  @override
+  String toString() =>
+      'ChallengeMessage(version: $version, '
+      'cameraId: $cameraId)';
 }
 
-/// The camera accepted the PIN.
+/// The monitor's answer to the [ChallengeMessage].
+///
+/// Carries exactly one of [pin] (pairing for the first time) or [proof]
+/// (already paired: HMAC of both nonces with the pairing secret).
+final class HelloMessage extends SignalingMessage {
+  const HelloMessage({
+    this.version = signalingProtocolVersion,
+    required this.name,
+    required this.deviceId,
+    required this.nonce,
+    this.pin,
+    this.proof,
+  });
+
+  static const typeName = 'hello';
+
+  final int version;
+
+  /// Human readable name of the monitor device, e.g. "iPhone".
+  final String name;
+
+  /// Random id the monitor created once and keeps.
+  final String deviceId;
+
+  /// The monitor's nonce for this connection.
+  final String nonce;
+
+  final String? pin;
+  final String? proof;
+
+  @override
+  String get type => typeName;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': type,
+    'version': version,
+    'name': name,
+    'deviceId': deviceId,
+    'nonce': nonce,
+    if (pin != null) 'pin': pin,
+    if (proof != null) 'proof': proof,
+  };
+
+  /// Never print the PIN or the proof in logs.
+  @override
+  String toString() =>
+      'HelloMessage(version: $version, name: $name, deviceId: $deviceId, '
+      '${pin != null ? 'pin' : 'proof'})';
+}
+
+/// The camera accepted the monitor.
 final class WelcomeMessage extends SignalingMessage {
   const WelcomeMessage({
     this.version = signalingProtocolVersion,
     required this.name,
+    required this.proof,
+    this.secret,
   });
 
   static const typeName = 'welcome';
@@ -187,6 +275,13 @@ final class WelcomeMessage extends SignalingMessage {
   /// Human readable name of the camera, e.g. "Quarto do bebê".
   final String name;
 
+  /// The camera's proof that it knows the pairing secret.
+  final String proof;
+
+  /// The new pairing secret (base64url), only after a PIN pairing. The
+  /// monitor stores it and uses it instead of the PIN from then on.
+  final String? secret;
+
   @override
   String get type => typeName;
 
@@ -195,17 +290,26 @@ final class WelcomeMessage extends SignalingMessage {
     'type': type,
     'version': version,
     'name': name,
+    'proof': proof,
+    if (secret != null) 'secret': secret,
   };
 
   @override
   bool operator ==(Object other) =>
-      other is WelcomeMessage && other.version == version && other.name == name;
+      other is WelcomeMessage &&
+      other.version == version &&
+      other.name == name &&
+      other.proof == proof &&
+      other.secret == secret;
 
   @override
-  int get hashCode => Object.hash(type, version, name);
+  int get hashCode => Object.hash(type, version, name, proof, secret);
 
+  /// Never print the secret in logs.
   @override
-  String toString() => 'WelcomeMessage(version: $version, name: $name)';
+  String toString() =>
+      'WelcomeMessage(version: $version, name: $name, '
+      'newPairing: ${secret != null})';
 }
 
 /// The camera refused the monitor. The socket is closed right after it.

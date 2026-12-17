@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import '../pairing/credentials.dart';
+
 /// Number of digits of the pairing PIN.
 const int pinLength = 6;
 
@@ -20,14 +22,8 @@ bool isValidPinFormat(String pin) => _pinPattern.hasMatch(pin);
 
 /// Compares two PINs in constant time, so response timing does not reveal
 /// how many leading digits were right.
-bool pinsMatch(String expected, String candidate) {
-  var diff = expected.length ^ candidate.length;
-  for (var i = 0; i < expected.length; i++) {
-    final c = i < candidate.length ? candidate.codeUnitAt(i) : 0;
-    diff |= expected.codeUnitAt(i) ^ c;
-  }
-  return diff == 0;
-}
+bool pinsMatch(String expected, String candidate) =>
+    constantTimeEquals(expected, candidate);
 
 /// Limits PIN guessing on the camera.
 ///
