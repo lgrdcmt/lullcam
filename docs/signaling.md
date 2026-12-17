@@ -106,6 +106,33 @@ the one it paired with, or the camera's proof is wrong.
   encrypted by DTLS-SRTP. A key exchange (e.g. X25519) at pairing time would
   close this gap if it ever matters.
 
+## Data channel
+
+Once WebRTC connects, the camera's data channel (`lullcam`, ordered) carries
+small JSON messages (`lib/core/webrtc/channel_message.dart`). Unknown types
+are ignored, so either side can add messages later.
+
+| Message | Direction | When |
+| --- | --- | --- |
+| `{"type":"ping","seq":n}` | monitor → camera | every 2 s |
+| `{"type":"pong","seq":n}` | camera → monitor | right after each ping |
+| `{"type":"sound_config","threshold":x,"minDurationMs":n,"cooldownMs":n}` | monitor → camera | when the channel opens and when the parent changes the settings |
+| `{"type":"level","level":x}` | camera → monitor | twice a second, loudest level since the last one (live meter in the settings) |
+| `{"type":"sound","level":x}` | camera → monitor | the microphone stayed above the threshold for `minDurationMs` (at most once per `cooldownMs`) |
+
+- **Heartbeat** (`Heartbeat`): if no pong arrives for 6 s, the monitor ends
+  the session as `connectionLost`, shows "Conexão perdida", rings the alarm
+  (repeating every 30 s until connected again or silenced) and reconnects.
+  This catches a camera that vanished without a word much faster than WebRTC
+  or the WebSocket pings. A data channel that does not open within 12 s
+  (stuck ICE) counts as lost too, and the "Conexão perdida" screen stays up
+  while reconnecting.
+- **Sound** (`SoundSampler` + `SoundDetector`): the camera reads WebRTC's
+  `media-source` audio stats every 250 ms and uses the average level since the
+  last reading, `sqrt(ΔtotalAudioEnergy / ΔtotalSamplesDuration)` (falling
+  back to `audioLevel`). Levels are linear, 0.0 to 1.0. Detection only runs
+  while a monitor is connected, which is the only time someone can be alerted.
+
 ## Discovery (mDNS)
 
 The camera announces `_lullcam._tcp` with its name (e.g. "Quarto do bebê") and

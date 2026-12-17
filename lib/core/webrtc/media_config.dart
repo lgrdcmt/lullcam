@@ -18,7 +18,7 @@ abstract final class MediaConfig {
     'audio': {
       'echoCancellation': false,
       'noiseSuppression': false,
-      'autoGainControl': true,
+      'autoGainControl': false,
     },
     'video': {
       'facingMode': facingMode,

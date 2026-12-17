@@ -20,6 +20,7 @@ Babá eletrônica open source: um aparelho vira **câmera** (fica no quarto do b
 - **flutter_secure_storage**: guarda os segredos de pareamento no Keychain (iOS) e no Keystore (Android)
 - **crypto** (equipe do Dart): HMAC-SHA256 para provar o segredo de pareamento sem enviá-lo
 - **wakelock_plus**: impedir o bloqueio de tela no aparelho câmera
+- **just_audio**: toca os alertas do monitor (barulho e conexão perdida), a partir dos WAVs em `assets/sounds/` (gerados por `tool/generate_alert_sounds.dart`). Escolhido porque, com a gestão automática de sessão desligada, não mexe na sessão de áudio do iOS, que é do WebRTC. O `audioplayers` foi descartado porque ativa e desativa a sessão sozinho e cortaria o áudio do bebê
 
 Antes de adicionar qualquer outra dependência, justifique a escolha.
 
@@ -61,15 +62,16 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
 ## Escopo da v1
 
 - [x] Tela inicial: escolher "Câmera" ou "Monitor"
-- [ ] Permissões de câmera, microfone e rede local
-- [ ] Preview local da câmera
+- [x] Permissões de câmera, microfone e rede local
+- [x] Preview local da câmera
 - [x] Descoberta via mDNS + PIN
-- [x] Pareamento por QR code
+- [x] Pareamento por QR code (ainda não testado em aparelho)
 - [x] Pareamento único: segredo guardado nos dois lados, reconexão sem PIN e "Esquecer" nos dois lados
-- [ ] Stream de vídeo + áudio via WebRTC
+- [x] Stream de vídeo + áudio via WebRTC
+- [x] Reconexão automática depois de "Conexão perdida"
 - [ ] Botão para desligar o vídeo e manter só o áudio (economiza bateria)
-- [ ] Detecção de som com alerta no monitor
-- [ ] Heartbeat e aviso de conexão perdida
+- [x] Detecção de som com alerta no monitor (som, vibração e sensibilidade ajustável)
+- [x] Heartbeat e aviso de conexão perdida (com alarme que repete até reconectar ou silenciar)
 - [ ] Câmera com tela escurecida e sem bloqueio automático
 - [ ] Monitor ouvindo o áudio em segundo plano
 - [x] Tema escuro como padrão

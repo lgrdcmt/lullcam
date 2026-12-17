@@ -1,3 +1,4 @@
+import '../audio/audio_level.dart';
 import '../signaling/signaling_message.dart';
 
 /// Connection state of a [RtcPeer], simplified from the WebRTC states.
@@ -41,6 +42,22 @@ abstract interface class RtcPeer {
 
   /// Adds a candidate received from the other side.
   Future<void> addCandidate(IceCandidateMessage candidate);
+
+  /// Text messages received on the data channel.
+  Stream<String> get channelMessages;
+
+  /// Emits each time the data channel opens.
+  Stream<void> get channelOpened;
+
+  /// Whether the data channel is open now.
+  bool get isChannelOpen;
+
+  /// Sends [text] on the data channel. Dropped if the channel is not open.
+  void sendOnChannel(String text);
+
+  /// Stats of the local microphone (camera side), or null if there is no
+  /// microphone or no stats yet.
+  Future<AudioSourceStats?> microphoneStats();
 
   /// Closes the connection and releases it. Safe to call more than once.
   Future<void> close();
