@@ -42,7 +42,9 @@ próximos passos.
 - O áudio chega? Com que atraso?
 - Fechando a câmera no iPad, o iPhone mostra "A câmera encerrou a transmissão"?
 - Desligando o Wi-Fi do iPad, o iPhone mostra **"Conexão perdida"**? (Pode levar alguns
-  segundos; o heartbeat próprio vem depois.)
+  segundos; o heartbeat próprio vem depois.) Ele tenta reconectar sozinho em 5 s, 10 s e
+  depois a cada 30 s. Religando o Wi-Fi do iPad, o vídeo deve voltar sem tocar em nada.
+- Se a câmera for reaberta (PIN novo), o monitor para de tentar e pede para conferir o PIN.
 - A tela do iPad fica acesa enquanto está no modo câmera?
 
 ## Se algo der errado
