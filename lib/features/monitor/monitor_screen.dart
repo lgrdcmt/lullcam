@@ -17,6 +17,7 @@ import '../pairing/forget_dialog.dart';
 import '../pairing/pairing_dialogs.dart';
 import '../pairing/qr_scan_screen.dart';
 import 'alert_player.dart';
+import 'monitor_background.dart';
 import 'monitor_messages.dart';
 import 'reconnect_policy.dart';
 import 'sound_settings.dart';
@@ -30,6 +31,9 @@ import 'sound_settings_sheet.dart';
 ///
 /// Alerts with sound and vibration when the camera hears the baby, and when
 /// the connection is lost (repeating until it is back or silenced).
+///
+/// While watching a camera, keeps listening and alerting with the screen
+/// locked or the app in the background ([MonitorBackground]).
 class MonitorScreen extends StatefulWidget {
   const MonitorScreen({super.key, required this.services});
 
@@ -70,6 +74,11 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   /// Why automatic reconnection stopped, e.g. the camera forgot this monitor.
   String? _retryStopped;
+
+  /// Active from the first connection attempt until the parent stops
+  /// watching, including while reconnecting.
+  late final MonitorBackground _background = widget.services
+      .createMonitorBackground();
 
   // Alerts.
   late final AlertPlayer _alerts = widget.services.createAlertPlayer();
@@ -193,6 +202,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
       _retryStopped = null;
     });
     await _hangUp();
+    // Before the peer connection: on iOS it sets up the audio session.
+    await _background.start();
 
     SignalingClient? client;
     try {
@@ -374,6 +385,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   void _showError(String message) {
     _stopLostAlarm();
+    unawaited(_background.stop());
     if (!mounted) return;
     setState(() {
       _connecting = false;
@@ -414,6 +426,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _retryStopped = null;
     _target = null;
     await _hangUp();
+    await _background.stop();
     if (mounted) setState(() => _state = null);
   }
 
@@ -463,6 +476,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _cancelRetry();
     _stopLostAlarm();
     _backoff.reset();
+    unawaited(_background.stop());
     if (!mounted) return;
     setState(() {
       _connecting = false;
@@ -506,6 +520,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     unawaited(
       _hangUp().whenComplete(() {
         if (_rendererReady) _renderer.dispose();
+        return _background.stop();
       }),
     );
     super.dispose();

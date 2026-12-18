@@ -73,7 +73,7 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
 - [x] Detecção de som com alerta no monitor (som, vibração e sensibilidade ajustável)
 - [x] Heartbeat e aviso de conexão perdida (com alarme que repete até reconectar ou silenciar)
 - [ ] Câmera com tela escurecida e sem bloqueio automático
-- [ ] Monitor ouvindo o áudio em segundo plano
+- [x] Monitor ouvindo o áudio em segundo plano, com alertas tocando com a tela bloqueada e no silencioso (ainda não testado em aparelho)
 - [x] Tema escuro como padrão
 
 **Fora da v1:** acesso pela internet/4G, servidor, contas, gravação, áudio do monitor para a câmera (talkback), vários monitores ao mesmo tempo.
@@ -89,15 +89,16 @@ Antes de adicionar qualquer outra dependência, justifique a escolha.
   - `NSBonjourServices` contendo `_lullcam._tcp`. **Sem isso a descoberta mDNS falha em silêncio.**
   - `UIBackgroundModes` com `audio` (para o monitor continuar tocando o áudio com a tela bloqueada)
 - O iOS **não permite usar a câmera em segundo plano**. O aparelho câmera fica com o app aberto, a tela escurecida e o bloqueio automático desativado (`wakelock_plus`).
-- A sessão de áudio do monitor deve usar a categoria `playback` para continuar tocando em segundo plano e com o modo silencioso ativado.
+- A sessão de áudio do monitor precisa continuar ativa para tocar em segundo plano e com o modo silencioso ativado. Ela usa `playAndRecord` (a categoria que o WebRTC espera, e que também ignora a chave de silêncio) com `defaultToSpeaker`, e não `playback`, para não arriscar que o áudio do WebRTC falhe ao iniciar; o microfone não é usado no monitor.
+- O monitor em segundo plano fica em `AppDelegate.swift` (`MonitorBackground`, canal `io.github.lgrdcmt.lullcam/monitor_background`): enquanto o monitor está ligado, a sessão fica ativa com `defaultToSpeaker` e `mixWithOthers`, um loop silencioso mantém o app acordado mesmo sem o áudio do WebRTC (por exemplo em "Conexão perdida") e o flutter_webrtc deixa de gerenciar a sessão, porque ele a desativa quando a peer connection fecha. Ao sair, a configuração padrão do WebRTC (modo `voiceChat`) volta, para o modo câmera.
 - Durante o desenvolvimento a assinatura usa Apple ID gratuito, então o app expira a cada 7 dias e precisa ser reinstalado.
 
 ### Android
 
 - Permissões: `CAMERA`, `RECORD_AUDIO`, `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (mDNS), `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
 - A câmera roda como *foreground service* do tipo `camera|microphone`, com notificação persistente.
-- O monitor roda como *foreground service* do tipo `mediaPlayback` para manter o áudio em segundo plano.
-- Alguns fabricantes matam apps em segundo plano de forma agressiva. Documentar como desativar a otimização de bateria para o LullCam.
+- O monitor roda como *foreground service* do tipo `mediaPlayback` para manter o áudio em segundo plano (`MonitorService.kt`, com notificação "Monitor ligado", wake lock parcial e trava de Wi-Fi). Ele liga na primeira tentativa de conexão e desliga em Desconectar, Voltar ou ao sair do monitor.
+- Alguns fabricantes matam apps em segundo plano de forma agressiva. Como desativar a otimização de bateria para o LullCam: `docs/testing-on-devices.md`.
 
 ### Mídia
 

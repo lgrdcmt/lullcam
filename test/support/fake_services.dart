@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lullcam/app/services.dart';
 import 'package:lullcam/core/pairing/key_value_store.dart';
 import 'package:lullcam/features/monitor/alert_player.dart';
+import 'package:lullcam/features/monitor/monitor_background.dart';
 import 'package:lullcam/features/pairing/camera_discovery.dart';
 
 class FakeDiscovery implements CameraDiscovery {
@@ -63,17 +64,38 @@ class FakeAlertPlayer implements AlertPlayer {
   Future<void> dispose() async {}
 }
 
+class FakeMonitorBackground implements MonitorBackground {
+  bool active = false;
+
+  /// Every start and stop, in order.
+  final calls = <String>[];
+
+  @override
+  Future<void> start() async {
+    calls.add('start');
+    active = true;
+  }
+
+  @override
+  Future<void> stop() async {
+    calls.add('stop');
+    active = false;
+  }
+}
+
 /// Services backed by memory, with handles for the test.
 class FakeServices {
   final store = MemoryKeyValueStore();
   final discovery = FakeDiscovery();
   final advertiser = FakeAdvertiser();
   final alerts = FakeAlertPlayer();
+  final background = FakeMonitorBackground();
 
   AppServices get services => AppServices(
     store: store,
     createDiscovery: () => discovery,
     createAdvertiser: () => advertiser,
     createAlertPlayer: () => alerts,
+    createMonitorBackground: () => background,
   );
 }

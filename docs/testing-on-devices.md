@@ -71,6 +71,49 @@ Repita com o iPhone, em outro terminal, para os dois rodarem ao mesmo tempo.
 - Se a câmera esquecer o monitor, o monitor para de tentar e pede para parear de novo.
 - A tela do iPad fica acesa enquanto está no modo câmera?
 
+## Segundo plano e tela bloqueada / Background and locked screen
+
+Com o monitor conectado, bloqueie a tela do iPhone (ou do Simulador: *Device > Lock*, ou
+vá para a tela inicial com ⇧⌘H):
+
+- O áudio do bebê continua tocando.
+- Barulho perto do iPad toca o "plim-plom" e vibra, com a tela bloqueada.
+- Desligando o Wi-Fi do iPad, os três bipes de **"Conexão perdida"** tocam em até ~6 s e
+  repetem a cada 30 s. Religando, o monitor reconecta sozinho, ainda bloqueado, e o
+  alarme para.
+- Com a **chave de silêncio ligada** no iPhone, os alertas também tocam (antes só
+  vibravam). O volume é o de mídia.
+- Tocando música em outro app, o áudio do bebê e os alertas continuam por cima.
+- Uma ligação interrompe o áudio; ao desligar, o monitor volta sozinho.
+- Ao tocar em **Desconectar** ou **Voltar**, o app deixa de rodar em segundo plano.
+
+No Android, enquanto o monitor está conectado aparece a notificação **"Monitor ligado"**
+(no Android 13 ou mais novo o app pede permissão para notificações na primeira vez). Com a
+tela apagada, o áudio e os alertas continuam. Fechar o app pela lista de recentes encerra o
+monitor e a notificação.
+
+*With the monitor connected, lock the screen: the baby's audio, the noise alert and the
+"connection lost" alarm keep working, also with the silent switch on. On Android a
+"Monitor ligado" notification shows while connected.*
+
+### Android: otimização de bateria / battery optimization
+
+Alguns fabricantes (Samsung, Xiaomi, Huawei, Motorola...) encerram apps em segundo plano
+mesmo com a notificação. Se o monitor parar com a tela apagada:
+
+1. *Configurações > Apps > LullCam > Bateria*: escolha **Sem restrições** (ou "Não
+   otimizar").
+2. Samsung: *Configurações > Bateria > Limites de uso em segundo plano*: tire o LullCam de
+   "Apps em suspensão" e "Apps em suspensão profunda".
+3. Xiaomi: *Segurança > Bateria > Economia de bateria do app > LullCam > Sem restrições*,
+   e ative **Início automático**.
+
+O site [dontkillmyapp.com](https://dontkillmyapp.com) tem o passo a passo de cada marca.
+
+*Some vendors kill background apps even with a foreground service. If the monitor stops with
+the screen off, set LullCam's battery usage to "Unrestricted". See dontkillmyapp.com for
+each brand.*
+
 ## Se algo der errado
 
 | Sintoma | O que verificar |
@@ -80,5 +123,6 @@ Repita com o iPhone, em outro terminal, para os dois rodarem ao mesmo tempo.
 | Conecta mas o vídeo não aparece | Anote se o iPad chega a mostrar "Transmitindo". Copie os logs dos dois terminais. |
 | "Não foi possível abrir a câmera" | *Ajustes > LullCam*: libere câmera e microfone. |
 | Alerta de barulho não dispara | Aumente a *Sensibilidade*. Se nem no 10 funcionar, anote e copie os logs do iPad. |
-| O alarme não toca com o iPhone no silencioso | Esperado por enquanto: o áudio em segundo plano e no modo silencioso é o próximo item. A vibração funciona. |
+| O alarme não toca com o iPhone no silencioso | Confira o volume de mídia do iPhone (botões laterais com o LullCam aberto): o alarme segue esse volume, não o da campainha. |
+| Android para de ouvir com a tela apagada | Desative a otimização de bateria para o LullCam (veja abaixo). |
 | iPhone não pede acesso à rede local | *Ajustes > Privacidade > Rede Local*: libere o LullCam. |
