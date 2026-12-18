@@ -230,6 +230,8 @@ void main() {
     expect(find.byKey(const Key('pair-pin')), findsOneWidget);
     expect(find.textContaining('esqueceu este monitor'), findsOneWidget);
     expect(find.byKey(const Key('paired-cam-1')), findsNothing);
+    // Listening in the background stops while waiting for the PIN.
+    expect(fakes.background.calls, ['start', 'stop']);
 
     // Let the screen release the renderer while the mock is still in place.
     await tester.pumpWidget(const SizedBox());
